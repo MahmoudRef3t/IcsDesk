@@ -62,15 +62,25 @@ jobs:
           }
           'anydesk exe: [' + $ad + ']'
           if (-not $ad) { throw 'AnyDesk is not installed on this runner' }
-          Start-Sleep -Seconds 20
+          # AnyDesk only answers --get-id once its service is up and the client
+          # has registered, so start it and give it time before asking.
+          Start-Service anydesk -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 30
+          (Get-Service anydesk -ErrorAction SilentlyContinue | Select-Object -First 1) | ForEach-Object { 'service: ' + $_.Status }
+          $conf = 'C:\ProgramData\AnyDesk\system.conf'
+          'system.conf exists: ' + (Test-Path $conf)
           $pw = 'IcsDeskTest123'
           $pw | & $ad --set-password
           Start-Sleep -Seconds 5
           $id = ''
-          for ($i = 0; $i -lt 24; $i++) {
+          for ($i = 0; $i -lt 18; $i++) {
             $id = ((& $ad --get-id) | Out-String).Trim()
             if ($id -match '\d') { break }
             Start-Sleep -Seconds 5
+          }
+          if ($id -notmatch '\d' -and (Test-Path $conf)) {
+            $hit = Select-String -Path $conf -Pattern 'ad\.anynet\.id' | Select-Object -First 1
+            if ($hit) { $id = ($hit.Line -split '=', 2)[1].Trim() }
           }
           "anydesk id: [$id]"
           if ($id -notmatch '\d') { throw 'AnyDesk returned no ID' }
@@ -150,9 +160,11 @@ jobs:
           $ErrorActionPreference = 'Continue'
           $ad = ''
           foreach ($p in @('C:\Program Files (x86)\AnyDesk\AnyDesk.exe', 'C:\Program Files\AnyDesk\AnyDesk.exe')) { if (Test-Path $p) { $ad = $p; break } }
+          Start-Service anydesk -ErrorAction SilentlyContinue
+          Start-Process -FilePath $ad -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 20
           $id = (Get-Content "$PWD\id\anydesk-id.txt" -Raw).Trim()
           $pw = 'IcsDeskTest123'
-          Start-Sleep -Seconds 5
           $pw | & $ad $id --with-password
           "connect requested for $id"
           Start-Sleep -Seconds ([int]$env:SETTLE)

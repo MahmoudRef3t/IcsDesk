@@ -1,0 +1,102 @@
+name: Cross-network session test
+
+# Two Windows machines, two different networks, one real session.
+# Each job launches a single instance of the packaged app against the deployed
+# signaling server, with a fixed device ID written into its store, so the two
+# peers can find each other without discovery. The host accepts the permission
+# dialog, the controller connects, both sides measure the live session and
+# print RESULT:<role>:<json> into the job log.
+
+on:
+  workflow_dispatch:
+    inputs:
+      duration:
+        description: 'Seconds to measure the live session'
+        required: false
+        default: '45'
+      label:
+        description: 'Label for this run (baseline, tuned-720p, ...)'
+        required: false
+        default: 'baseline'
+
+permissions:
+  contents: read
+
+env:
+  SERVER_URL: https://icsdesk-signal.onrender.com
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install app deps
+        working-directory: app
+        run: npm install
+      - name: Pack the app (unpacked only, no installer)
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --dir
+      - name: Show what was built
+        shell: powershell
+        run: Get-ChildItem app/dist/win-unpacked -Filter *.exe | ForEach-Object { "$($_.Name) $([math]::Round($_.Length/1MB,1)) MB" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: app/dist/win-unpacked/**
+          if-no-files-found: error
+
+  host:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server deps (for the CDP client)
+        working-directory: server
+        run: npm install
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: ${{ runner.temp }}/art/win-unpacked
+      - name: Session test - host
+        shell: powershell
+        env:
+          ROLE: host
+          SERVER: ${{ env.SERVER_URL }}
+          DURATION_SECS: ${{ inputs.duration }}
+          LABEL: ${{ inputs.label }}
+        run: ./test/net-test.ps1
+
+  controller:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server deps (for the CDP client)
+        working-directory: server
+        run: npm install
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: ${{ runner.temp }}/art/win-unpacked
+      - name: Session test - controller
+        shell: powershell
+        env:
+          ROLE: controller
+          SERVER: ${{ env.SERVER_URL }}
+          DURATION_SECS: ${{ inputs.duration }}
+          LABEL: ${{ inputs.label }}
+        run: ./test/net-test.ps1

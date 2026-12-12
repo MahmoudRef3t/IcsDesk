@@ -113,28 +113,69 @@ try {
 
   if ($role -eq 'host') {
     # ---- 5a. accept the permission dialog
+    # The dialog is Electron's native message box. Find it by owning process and
+    # by its buttons, not by title: the title carries Arabic text and a title
+    # filter missed a dialog that really was open on the last run.
     Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
     Add-Type -AssemblyName UIAutomationClient
     Add-Type -AssemblyName UIAutomationTypes
-    $dlg = $null
-    $deadline = (Get-Date).AddSeconds(150)
-    $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
-    while ((Get-Date) -lt $deadline -and -not $dlg) {
-      $kids = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-      foreach ($k in $kids) {
-        try { $nm = $k.Current.Name; $cn = $k.Current.ClassName } catch { continue }
-        if ($cn -eq '#32770' -and $nm -like '*Ics*') { $dlg = $k; break }
-      }
-      if (-not $dlg) { Start-Sleep -Milliseconds 700 }
+
+    function Save-Desktop([string]$path) {
+      try {
+        $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+        $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+        Log "desktop shot -> $path"
+        return $true
+      } catch { Log "desktop shot failed: $_"; return $false }
     }
+
+    $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
+    $dlg = $null
+    $seen = @()
+    $deadline = (Get-Date).AddSeconds(150)
+    $shotAt = 0
+    while ((Get-Date) -lt $deadline -and -not $dlg) {
+      $appPids = @(Get-Process -Name 'Ics Desk' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+      $wins = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+      foreach ($k in $wins) {
+        try {
+          $nm = $k.Current.Name; $cn = $k.Current.ClassName; $wpid = $k.Current.ProcessId
+          $btns = $k.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
+          $names = @(); foreach ($b in $btns) { $names += $b.Current.Name }
+          $isDialog = ($cn -eq '#32770') -or ($appPids -contains $wpid -and $names.Count -ge 2 -and ($names -match 'رفض|تحكم|مشاهدة|Reject|Control|View'))
+          if ($isDialog) {
+            $dlg = $k
+            $result.dialogTitle = $nm
+            $result.dialogClass = $cn
+            $result.dialogPid = $wpid
+            $result.dialogButtons = $names
+            break
+          }
+          if ($nm -and ($seen -notcontains "$wpid|$cn|$nm")) { $seen += "$wpid|$cn|$nm" }
+        } catch { continue }
+      }
+      if (-not $dlg) {
+        Start-Sleep -Milliseconds 700
+        $shotAt++
+        if ($shotAt -eq 20) { Save-Desktop (Join-Path $PWD 'test-artifacts\10-desktop-no-dialog.png') | Out-Null }
+      }
+    }
+    $result.windowsSeen = $seen
     $result.permissionDialogAppeared = [bool]$dlg
     if ($dlg) {
-      $result.dialogTitle = $dlg.Current.Name
+      Save-Desktop (Join-Path $PWD 'test-artifacts\07-permission-dialog.png') | Out-Null
       $btnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
       $btns = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
       $names = @(); foreach ($b in $btns) { $names += $b.Current.Name }
       $result.dialogButtons = $names
-      Log ("dialog buttons: " + ($names -join ' | '))
+      Log ("dialog title='" + $result.dialogTitle + "' class=" + $result.dialogClass + " buttons: " + ($names -join ' | '))
       $invoked = $false
       if ($btns.Count -ge 1) {
         try {

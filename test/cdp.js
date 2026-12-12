@@ -160,6 +160,32 @@ const SNIPPETS = {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     return el.value;`,
 
+  'settings-server': `
+    return {
+      srv: document.querySelector('#sSrv').value,
+      localShown: !document.querySelector('#sLocalRow').classList.contains('hidden'),
+      localChecked: document.querySelector('#sLocal').checked,
+      dialogOpen: document.querySelector('#setDlg').open,
+      toast: document.querySelector('#toast').textContent.trim(),
+      toastHidden: document.querySelector('#toast').classList.contains('hidden')
+    };`,
+
+  'set-server': `
+    const el = document.querySelector('#sSrv');
+    el.value = ARG;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return el.value;`,
+
+  'save-settings': `
+    document.querySelector('#setForm button[value=ok]').click();
+    return document.querySelector('#setDlg').open;`,
+
+  'tick-local': `
+    const c = document.querySelector('#sLocal');
+    c.checked = true;
+    c.dispatchEvent(new Event('change', { bubbles: true }));
+    return c.checked;`,
+
   'click-sel': `
     const el = document.querySelector(ARG);
     if (!el) return 'missing:' + ARG;

@@ -133,6 +133,21 @@ jobs:
         # hold a runner until the job timeout.
         timeout-minutes: 20
         run: ./test/run-tests.ps1
+      - name: Show the end of the acceptance log
+        if: always()
+        shell: powershell
+        run: |
+          # The job page only renders the beginning of a long log, so print the
+          # end here where it can be read after a failure.
+          $f = 'test-artifacts/logs/harness.log'
+          if (Test-Path $f) {
+            $lines = Get-Content -LiteralPath $f
+            "harness log lines: $($lines.Count)"
+            $lines | Select-Object -Last 150 | ForEach-Object { $_ }
+          } else {
+            'no harness log was written'
+            Get-ChildItem test-artifacts -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }
+          }
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4

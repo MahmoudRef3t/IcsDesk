@@ -83,6 +83,23 @@
   </div>
 </div>
 
+<!-- ===== incoming request: approval panel inside the app window ===== -->
+<div id="approve" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="apTitle">
+  <div class="glass approve-card">
+    <div class="orb"><span class="ap-dot"></span></div>
+    <h2 id="apTitle">طلب اتصال بجهازك</h2>
+    <p class="ap-who"><b id="apName" dir="auto"></b></p>
+    <p class="ap-id" id="apId" dir="ltr"></p>
+    <p class="ap-note">وافق فقط إذا كنت تعرف هذا الشخص وتتوقع طلبه. يمكنك إنهاء الجلسة في أي لحظة.</p>
+    <div class="ap-actions">
+      <button id="apControl" class="primary">تحكم كامل</button>
+      <button id="apView" class="ghost">مشاهدة فقط</button>
+      <button id="apReject" class="ghost danger">رفض</button>
+    </div>
+    <p class="ap-timer">لو ما اخترتش، الطلب هيتقفل لوحده بعد <span id="apLeft">60</span> ثانية (رفض)</p>
+  </div>
+</div>
+
 <!-- ===== session ===== -->
 <main id="session" class="view hidden">
   <div id="screenWrap">

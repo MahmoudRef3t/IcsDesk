@@ -112,107 +112,29 @@ try {
   Start-Sleep -Seconds 2
 
   if ($role -eq 'host') {
-    # ---- 5a. accept the permission dialog
-    # The dialog is Electron's native message box. Find it by owning process and
-    # by its buttons, not by title: the title carries Arabic text and a title
-    # filter missed a dialog that really was open on the last run.
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -AssemblyName System.Drawing
-    Add-Type -AssemblyName UIAutomationClient
-    Add-Type -AssemblyName UIAutomationTypes
-
-    function Save-Desktop([string]$path) {
-      try {
-        $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-        $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-        $g = [System.Drawing.Graphics]::FromImage($bmp)
-        $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-        New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-        $bmp.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
-        $g.Dispose(); $bmp.Dispose()
-        Log "desktop shot -> $path"
-        return $true
-      } catch { Log "desktop shot failed: $_"; return $false }
+    # ---- 5a. approve the incoming request in the app's own panel
+    # The approval is now part of the app window, so it is visible in a remote
+    # view and it can be driven deterministically: wait until the host renderer
+    # reports the request, then click تحكم كامل in the panel.
+    $gotRequest = $false
+    $deadline = (Get-Date).AddSeconds(120)
+    while ((Get-Date) -lt $deadline -and -not $gotRequest) {
+      $st = Measure-Cmd @("$port", 'state')
+      if ($st.peerId) { $gotRequest = $true; $result.hostSawRequest = $st.peerId }
+      else { Start-Sleep -Seconds 2 }
     }
-
-    $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
-    $dlg = $null
-    $seen = @()
-    # Only a short UI Automation attempt: the controller gives up after 120s, so
-    # waiting 150s here guarantees the controller has already failed.
-    $deadline = (Get-Date).AddSeconds(12)
-    $shotAt = 0
-    while ((Get-Date) -lt $deadline -and -not $dlg) {
-      $appPids = @(Get-Process -Name 'Ics Desk' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
-      $wins = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-      foreach ($k in $wins) {
-        try {
-          $nm = $k.Current.Name; $cn = $k.Current.ClassName; $wpid = $k.Current.ProcessId
-          $btns = $k.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-                    (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
-          $names = @(); foreach ($b in $btns) { $names += $b.Current.Name }
-          $isDialog = ($appPids -contains $wpid) -and ($names.Count -ge 2) -and ($cn -eq '#32770' -or ($names -match 'رفض|تحكم|مشاهدة|Reject|Control|View'))
-          if ($isDialog) {
-            $dlg = $k
-            $result.dialogTitle = $nm
-            $result.dialogClass = $cn
-            $result.dialogPid = $wpid
-            $result.dialogButtons = $names
-            break
-          }
-          if ($nm -and ($seen -notcontains "$wpid|$cn|$nm")) { $seen += "$wpid|$cn|$nm" }
-        } catch { continue }
-      }
-      if (-not $dlg) {
-        Start-Sleep -Milliseconds 700
-        $shotAt++
-        if ($shotAt -eq 20) { Save-Desktop (Join-Path $PWD 'test-artifacts\10-desktop-no-dialog.png') | Out-Null }
-      }
-    }
-    $result.windowsSeen = $seen
-    $result.permissionDialogAppeared = [bool]$dlg
-    if ($dlg) {
-      Save-Desktop (Join-Path $PWD 'test-artifacts\07-permission-dialog.png') | Out-Null
-      $btnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-      $btns = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
-      $names = @(); foreach ($b in $btns) { $names += $b.Current.Name }
-      $result.dialogButtons = $names
-      Log ("dialog title='" + $result.dialogTitle + "' class=" + $result.dialogClass + " buttons: " + ($names -join ' | '))
-      $invoked = $false
-      if ($btns.Count -ge 1) {
-        try {
-          $pat = $btns[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-          $pat.Invoke(); $invoked = $true; $result.invokedButton = $btns[0].Current.Name
-        } catch { Log "invoke failed: $_" }
-      }
-      if (-not $invoked) { [System.Windows.Forms.SendKeys]::SendWait('{TAB}{ENTER}'); $result.invokedButton = 'keyboard-fallback' }
-      Log "accepted via: $($result.invokedButton)"
+    $result.panelAppeared = $gotRequest
+    if ($gotRequest) {
+      Start-Sleep -Seconds 1
+      $panelState = Measure-Cmd @("$port", 'eval-approve')
+      $result.panelVisible = $panelState.visible
+      $result.panelName = $panelState.name
+      $result.panelId = $panelState.id
+      $click = Measure-Cmd @("$port", 'click', '#apControl')
+      $result.invokedButton = '#apControl (تحكم كامل)'
+      Log ("clicked the panel button -> " + ($click | ConvertTo-Json -Compress))
     } else {
-      Log 'no permission dialog found by UI Automation; falling back to the request state'
-      # UI Automation cannot see Electron's message box on this runner (it found
-      # a foreign window first, then nothing). The app itself tells us the
-      # request arrived: the host renderer sets its peer id while it waits on
-      # the dialog. Once that is true, focus the app window and accept with
-      # Tab+Enter (Tab moves to the first button, which is full control).
-      $gotRequest = $false
-      $deadline2 = (Get-Date).AddSeconds(120)
-      while ((Get-Date) -lt $deadline2 -and -not $gotRequest) {
-        $st = Measure-Cmd @("$port", 'state')
-        if ($st.peerId) { $gotRequest = $true; $result.hostSawRequest = $st.peerId }
-        else { Start-Sleep -Seconds 2 }
-      }
-      if ($gotRequest) {
-        try {
-          $wshell = New-Object -ComObject WScript.Shell
-          $wshell.AppActivate($result.pid) | Out-Null
-          Start-Sleep -Milliseconds 800
-          [System.Windows.Forms.SendKeys]::SendWait('{TAB}{ENTER}')
-          $result.invokedButton = 'keyboard-fallback-after-request'
-          Log 'sent Tab+Enter to the app window to accept the request'
-        } catch { Log "keyboard accept failed: $_" }
-      } else {
-        Log 'the host never saw an incoming request'
-      }
+      Log 'the host never saw an incoming request'
     }
   } else {
     # ---- 5b. connect to the host

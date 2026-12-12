@@ -144,6 +144,13 @@ function loadStore() {
   try { cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch {}
   store = s;
   if (!/^[1-9]\d{8}$/.test(store.id || '') || !/^[0-9a-f]{64}$/.test(store.secret || '')) newIdentity();
+  // An early build stored http://localhost:8080, and a stored value beats the
+  // shipped one, so a machine that never opened Settings kept dialling a server
+  // inside itself: it looked connected while reaching nothing. If the shipped
+  // config names a real server, a stored loopback address is stale, not a
+  // choice. The one exception is a loopback the person saved on purpose.
+  const isLoop = v => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?\/?$/i.test(String(v || '').trim());
+  if (isLoop(store.server) && !store.localServer && cfg.server && !isLoop(cfg.server)) store.server = cfg.server;
   store.server = store.server || cfg.server || 'http://localhost:8080';
   store.ice = Array.isArray(store.ice) ? store.ice : (cfg.ice || []);
   store.contacts = Array.isArray(store.contacts) ? store.contacts : [];
@@ -153,7 +160,7 @@ function loadStore() {
 }
 ipcMain.handle('store-get', () => store);
 ipcMain.handle('store-set', (_e, patch) => {
-  for (const k of ['server', 'ice', 'contacts', 'name', 'theme', 'last']) if (patch && k in patch) store[k] = patch[k];
+  for (const k of ['server', 'ice', 'contacts', 'name', 'theme', 'last', 'localServer']) if (patch && k in patch) store[k] = patch[k];
   writeStore();
   return store;
 });

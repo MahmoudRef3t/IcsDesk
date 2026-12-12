@@ -1,15 +1,15 @@
-name: Final build (no release)
+name: Final build and release
 
 # Builds the current main into the Windows installer and the portable exe,
-# proves what is inside the packaged app, and prints the facts a person needs to
-# identify the build: exact file names, byte sizes, sha256 and version.
-# It deliberately does NOT publish a release or a tag.
+# proves what is inside the packaged app, and publishes it as a release with the
+# Arabic notes and the sha256 of each asset in the body. It never touches an
+# older release: the tag comes from the version in app/package.json.
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -51,19 +51,56 @@ jobs:
           $exe = Get-ChildItem 'app/dist/win-unpacked' -Filter 'Ics Desk.exe' | Select-Object -First 1
           $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
           "exe icon: $($ico.Width)x$($ico.Height)"
-      - name: The facts about this build
+      - name: Publish the release
         shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $ver = (Get-Content -Raw app/package.json | ConvertFrom-Json).version
+          $tag = "v$ver"
           "VERSION: $ver"
           "COMMIT: $env:GITHUB_SHA"
-          Get-ChildItem app/dist -Include *.exe -Recurse | ForEach-Object {
-            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
-            "ASSET: $($_.Name) | $($_.Length) bytes | $([math]::Round($_.Length/1MB,1)) MB | sha256 $h"
-          }
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          $setup = Get-ChildItem app/dist -File -Filter '*.exe' | Where-Object { $_.Name -match 'Setup' } | Select-Object -First 1
+          $port  = Get-ChildItem app/dist -File -Filter '*.exe' | Where-Object { $_.Name -notmatch 'Setup' } | Select-Object -First 1
+          if (-not $setup) { throw 'the installer was not produced' }
+          if (-not $port) { throw 'the portable exe was not produced' }
+          Copy-Item -LiteralPath $setup.FullName -Destination "out/IcsDesk-$ver-setup.exe" -Force
+          Copy-Item -LiteralPath $port.FullName -Destination "out/IcsDesk-$ver-portable.exe" -Force
+          $s = Get-Item "out/IcsDesk-$ver-setup.exe"
+          $p = Get-Item "out/IcsDesk-$ver-portable.exe"
+          $sh = (Get-FileHash $s.FullName -Algorithm SHA256).Hash.ToLower()
+          $ph = (Get-FileHash $p.FullName -Algorithm SHA256).Hash.ToLower()
+          "ASSET: IcsDesk-$ver-setup.exe | $($s.Length) bytes | sha256 $sh"
+          "ASSET: IcsDesk-$ver-portable.exe | $($p.Length) bytes | sha256 $ph"
+          $lines = @(
+            "## Ics Desk $ver",
+            "",
+            "تحكم في جهاز ويندوز من جهاز تاني على أي شبكة، زي AnyDesk، من غير حساب ولا تسجيل.",
+            "",
+            "### اللي في النسخة دي",
+            "- الاتصال بين جهازين على شبكتين مختلفتين عن طريق سيرفر جاهز، من غير ما تفتح بورت ولا تشتري سيرفر.",
+            "- شاشة الموافقة بقت جوه البرنامج: بتوريك اسم اللي بيتصل ومعرّف جهازه، والرفض هو الافتراضي، والطلب بيتقفل لوحده بعد 60 ثانية.",
+            "- السرعة: H.264 بدل VP8، نفس عدد الإطارات تقريباً بنص كمية البيانات، و VP8 لسه موجود كبديل.",
+            "- الإعدادات: عنوان السيرفر جاهز، وبيانات TURN بتوصل من السيرفر تلقائياً.",
+            "- أيقونة التطبيق جوه الملف التنفيذي.",
+            "",
+            "### الملفات",
+            ('- IcsDesk-{0}-setup.exe — مثبّت — {1} بايت — SHA-256: {2}' -f $ver, $s.Length, $sh),
+            ('- IcsDesk-{0}-portable.exe — محمول، من غير تثبيت — {1} بايت — SHA-256: {2}' -f $ver, $p.Length, $ph),
+            "",
+            "### ملاحظات",
+            "- ويندوز فقط.",
+            "- الجهازين محتاجين نت. لو الشبكة سمحت، الاتصال بيبقى مباشر بين الجهازين، وغير كده بيمر عبر TURN.",
+            "- مفيش حساب ولا تسجيل: كل جهاز بيعمل معرّف ثابت أول مرة ويفضل معاه.",
+            ""
+          )
+          $lines -join "`n" | Out-File -Encoding utf8 notes.md
+          gh release create $tag --title "Ics Desk $ver" --notes-file notes.md --latest "out/IcsDesk-$ver-setup.exe" "out/IcsDesk-$ver-portable.exe"
+          gh release view $tag --json tagName,name,isLatest,assets
       - uses: actions/upload-artifact@v4
         with:
           name: IcsDesk-final-windows
-          path: |
-            app/dist/*.exe
+          path: out/*.exe
           if-no-files-found: error

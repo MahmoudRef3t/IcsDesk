@@ -5,6 +5,8 @@ name: Clipboard check
 # 1. the clipboard button only appears inside a full-control session
 # 2. a text copied on the host arrives at the controller and can be copied there
 # 3. the controller's copy really lands in the Windows clipboard
+# The session runs against a signalling server started inside the job, so the
+# check never depends on the deployed server, its rate limits, or its registry.
 # It does not prove the two machines path: both instances share one desktop.
 
 on:
@@ -68,10 +70,33 @@ jobs:
             Start-Sleep -Milliseconds 800
           }
 
+          function SeedStore([string]$dir) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $id = '1' + (Get-Random -Minimum 10000000 -Maximum 99999999)
+            $o = [ordered]@{ id = $id; secret = ('a' * 64); server = 'http://localhost:8080'; localServer = $true; name = 'clip-check'; theme = 'light'; contacts = @() }
+            [IO.File]::WriteAllText((Join-Path $dir 'ics-desk.json'), ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+            return $id
+          }
+
           $fails = @()
-          $hostP = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$env:TEMP\desk-host", '--remote-debugging-port=9341') -PassThru
+          $srv = Start-Process -FilePath $node -ArgumentList @('server/server.js') -PassThru -RedirectStandardOutput "$env:TEMP\srv.out" -RedirectStandardError "$env:TEMP\srv.err"
+          $srvUp = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 700
+            try { Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 2 | Out-Null; $srvUp = $true; break } catch {}
+          }
+          "local signalling server up: $srvUp"
+          if (-not $srvUp) { throw 'the local signalling server did not start' }
+
+          $hostStore = "$env:TEMP\desk-host"
+          $ctlStore = "$env:TEMP\desk-ctl"
+          $hostSeedId = SeedStore $hostStore
+          $ctlSeedId = SeedStore $ctlStore
+          "seeded ids: host $hostSeedId controller $ctlSeedId"
+
+          $hostP = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$hostStore", '--remote-debugging-port=9341') -PassThru
           if (-not (WaitUp 9341)) { throw 'the host instance never exposed devtools' }
-          $ctlP = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$env:TEMP\desk-ctl", '--remote-debugging-port=9342') -PassThru
+          $ctlP = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$ctlStore", '--remote-debugging-port=9342') -PassThru
           if (-not (WaitUp 9342)) { throw 'the controller instance never exposed devtools' }
           Start-Sleep -Seconds 4
 
@@ -153,6 +178,7 @@ jobs:
 
           Stop-Process -Id $hostP.Id -Force -ErrorAction SilentlyContinue
           Stop-Process -Id $ctlP.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
 
           if ($fails.Count -gt 0) {
             foreach ($f in $fails) { "FAIL: $f" }

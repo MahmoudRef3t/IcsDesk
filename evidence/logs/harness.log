@@ -1,0 +1,131 @@
+[08:18:13] === stage 0: environment probe ===
+[08:18:14] {"screens":["\\\\.\\DISPLAY1 1024x768 primary=True"],"sessionId":2,"userInteractive":true,"user":"runneradmin","computer":"runnervm97w80","os":"Microsoft Windows Server 2025 Datacenter 10.0.26100","cursor":"512,384"}
+[08:18:14] desktop shot 00-desktop-probe (1024x768)
+[08:18:14] === stage 1: start signaling server ===
+[08:18:15] server health: {"ok":true,"online":0,"devices":0}
+[08:18:15] build artifacts: {"unpacked":"D:\\a\\_temp\\art\\IcsDesk-unpacked\\Ics Desk.exe","portable":"D:\\a\\_temp\\art\\IcsDesk-Windows\\Ics Desk 2.0.0.exe","installer":"D:\\a\\_temp\\art\\IcsDesk-Windows\\Ics Desk Setup 2.0.0.exe","allExe":["D:\\a\\_temp\\art\\IcsDesk-unpacked\\Ics Desk.exe [172.5 MB]","D:\\a\\_temp\\art\\IcsDesk-Windows\\Ics Desk 2.0.0.exe [77.9 MB]","D:\\a\\_temp\\art\\IcsDesk-Windows\\Ics Desk Setup 2.0.0.exe [78.1 MB]"]}
+[08:18:15] === stage 2: launch packaged app (point 1) ===
+[08:18:18] start packaged : D:\a\_temp\art\IcsDesk-Windows\Ics Desk 2.0.0.exe --remote-debugging-port=9332 --enable-logging --v=0 (APPDATA=C:\Users\runneradmin\AppData\Roaming)
+[08:18:29] wait 9332 -> {"ok":true,"url":"file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NMiYnlesG1yBxjOze1lSdAebrv/resources/app.asar/index.html","title":"index.html"}
+[08:18:30] eval[9332] log-install -> {"ok":true,"value":0}
+[08:18:32] eval[9332] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:18:32] shot 01-packaged-main -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\01-packaged-main.png","bytes":112804}
+[08:18:32] eval[9332] id -> {"ok":true,"value":"225 631 078"}
+[08:18:32] device id first run: 225 631 078
+[08:18:36] start packaged-restart : D:\a\_temp\art\IcsDesk-Windows\Ics Desk 2.0.0.exe --remote-debugging-port=9332 --enable-logging --v=0 (APPDATA=C:\Users\runneradmin\AppData\Roaming)
+[08:18:47] wait 9332 -> {"ok":true,"url":"file:///C:/Users/RUNNER~1/AppData/Local/Temp/3NMiYnlesG1yBxjOze1lSdAebrv/resources/app.asar/index.html","title":"Ics Desk"}
+[08:18:47] eval[9332] log-install -> {"ok":true,"value":0}
+[08:18:49] eval[9332] id -> {"ok":true,"value":"225 631 078"}
+[08:18:49] shot 02-packaged-main-after-restart -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\02-packaged-main-after-restart.png","bytes":112804}
+[08:18:49] eval[9332] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:18:50] server health after connect: {"ok":true,"online":0,"devices":0}
+[08:18:53] === stage 3: two instances on the same machine ===
+[08:18:56] start host : D:\a\_temp\art\IcsDesk-unpacked\Ics Desk.exe --remote-debugging-port=9341 --enable-logging --v=0 (APPDATA=C:\Users\runneradmin\AppData\Roaming)
+[08:18:57] wait 9341 -> {"ok":true,"url":"file:///D:/a/_temp/art/IcsDesk-unpacked/resources/app.asar/index.html","title":"Ics Desk"}
+[08:18:57] eval[9341] log-install -> {"ok":true,"value":0}
+[08:18:59] eval[9341] id -> {"ok":true,"value":"225 631 078"}
+[08:18:59] eval[9341] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:18:59] shot 03-host-main -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\03-host-main.png","bytes":112804}
+[08:19:00] start controller : D:\a\_temp\ics-copy\Ics Desk.exe --remote-debugging-port=9342 --enable-logging --v=0 --user-data-dir=D:\a\_temp\udd-ctl (APPDATA=D:\a\_temp\ics-appdata-controller)
+[08:19:02] wait 9342 -> {"ok":true,"url":"file:///D:/a/_temp/ics-copy/resources/app.asar/index.html","title":"Ics Desk"}
+[08:19:02] eval[9342] log-install -> {"ok":true,"value":0}
+[08:19:04] eval[9342] id -> {"ok":true,"value":"550 047 407"}
+[08:19:04] shot 04-controller-main -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\04-controller-main.png","bytes":112106}
+[08:19:04] eval[9342] set-peer -> {"ok":true,"value":"225 631 078"}
+[08:19:05] shot 05-connect-id-typed -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\05-connect-id-typed.png","bytes":113843}
+[08:19:05] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":fals
+[08:19:05] eval[9342] click-sel -> {"ok":true,"value":"clicked:#connect"}
+[08:19:06] shot 06-connecting-overlay -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\06-connecting-overlay.png","bytes":75400}
+[08:19:06] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":true,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":"225631078","
+[08:19:06] waiting for the native permission dialog on the host...
+[08:19:47] no permission dialog appeared within 40s
+[08:19:47] desktop shot 07b-desktop-no-dialog (1024x768)
+[08:19:47] waiting for the session to go live on the controller...
+[08:19:47] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:19:49] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:19:51] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:19:53] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:19:55] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:19:57] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:19:59] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:01] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:04] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:06] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:08] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:10] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:12] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:14] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:16] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:18] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:20] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:22] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:24] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:26] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:28] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:30] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:33] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:35] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:37] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:39] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:41] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:43] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:45] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:51] eval[9342] stats -> {"ok":true,"value":{"error":"no peer connection"}}
+[08:20:51] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"?? ??? ?? ?? ??????","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"p
+[08:20:51] eval[9341] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":"550047407","mode":"control","live":false,"l
+[08:20:51] shot 08-controller-session -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\08-controller-session.png","bytes":113843}
+[08:20:52] shot 09-host-session-active -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\09-host-session-active.png","bytes":112804}
+[08:20:52] desktop shot 10-desktop-session (1024x768)
+[08:20:55] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"?? ??? ?? ?? ??????","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"p
+[08:20:55] shot 11-quality-indicator -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\11-quality-indicator.png","bytes":113843}
+[08:20:55] eval[9342] focus-video -> {"ok":true,"value":"screen"}
+[08:20:55] mouse dispatch -> {"ok":true,"x":0,"y":0,"rect":{"x":0,"y":0,"w":0,"h":0}}
+[08:20:58] eval[9341] keys-install -> {"ok":true,"value":true}
+[08:20:59] eval[9342] focus-video -> {"ok":true,"value":"screen"}
+[08:20:59] key dispatch -> {"ok":true,"sent":["KeyA","KeyB","KeyC"]}
+[08:21:00] eval[9341] keys-get -> {"ok":true,"value":[]}
+[08:21:01] eval[9342] panel-open -> {"ok":true,"value":"glass"}
+[08:21:01] eval[9342] chat-send -> {"ok":true,"value":"hello from the controller"}
+[08:21:03] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"??????? ??? ???? ???","toastHidden":false,"msgs":[],"xfers":[],"panelClosed":false,"settingsOpen":false,"theme":"light","role":null
+[08:21:03] eval[9341] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:21:03] shot 12-controller-chat-panel -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\12-controller-chat-panel.png","bytes":119658}
+[08:21:03] eval[9342] file-send -> {"ok":true,"value":83886080}
+[08:21:04] shot 13-controller-file-transfer-progress -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\13-controller-file-transfer-progress.png","bytes":119658}
+[08:21:04] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"??????? ??? ???? ???","toastHidden":false,"msgs":[],"xfers":[],"panelClosed":false,"settingsOpen":false,"theme":"light","role":null
+[08:22:34] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"??????? ??? ???? ???","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":false,"settingsOpen":false,"theme":"light","role":null,
+[08:22:34] eval[9341] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:22:34] shot 14-controller-file-transfer-done -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\14-controller-file-transfer-done.png","bytes":113843}
+[08:22:34] sending Ctrl+Shift+Q to the desktop
+[08:22:39] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"??????? ??? ???? ???","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":false,"settingsOpen":false,"theme":"light","role":null,
+[08:22:39] eval[9341] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:22:39] shot 15-controller-after-emergency -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\15-controller-after-emergency.png","bytes":113843}
+[08:22:40] shot 16-host-after-emergency -> {"ok":true,"file":"D:\\a\\IcsDesk\\IcsDesk\\test-artifacts\\shots\\16-host-after-emergency.png","bytes":112867}
+[08:22:40] eval[9342] settings-open -> {"ok":true,"value":true}
+[08:23:10] shot 17-settings-light -> {"ok":false,"error":"timeout Page.captureScreenshot"}
+[08:23:10] eval[9342] theme -> {"ok":true,"value":"light"}
+[08:23:41] shot 18-settings-dark -> {"ok":false,"error":"timeout Page.captureScreenshot"}
+[08:23:41] eval[9342] theme -> {"ok":true,"value":"dark"}
+[08:23:41] eval[9342] settings-close -> {"ok":true,"value":false}
+[08:24:12] shot 19-home-dark -> {"ok":false,"error":"timeout Page.captureScreenshot"}
+[08:24:12] eval[9341] get-log -> {"ok":true,"value":[]}
+[08:24:12] eval[9342] get-log -> {"ok":true,"value":[]}
+[08:24:12] eval[9341] state -> {"ok":true,"value":{"myId":"225 631 078","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"","connSteps":["","",""],"peerInput":"","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":true,"settingsOpen":false,"theme":"light","role":null,"peerId":null,"mode":"control","live":false,"log":[]}
+[08:24:12] eval[9342] state -> {"ok":true,"value":{"myId":"550 047 407","devName":"runnervm97w80","netTxt":"???? ???????","netOn":true,"offlineShown":false,"homeVisible":true,"sessionVisible":false,"connVisible":false,"connPeer":"225 631 078","connSteps":["done","active",""],"peerInput":"225 631 078","stats":"--","qDot":"dot q-mid","timer":"00:00","hostTimer":"00:00","hostTxt":"","hostNoteShown":false,"sessionClass":"view hidden","video":{"w":0,"h":0,"t":0,"paused":true,"readyState":0},"toast":"??????? ??? ???? ???","toastHidden":true,"msgs":[],"xfers":[],"panelClosed":false,"settingsOpen":false,"theme":"dark","role":null,"
+[08:24:12] === stage 4: collect logs and stop processes ===
+[08:24:14] log file: controller.console.jsonl 133 bytes
+[08:24:14] log file: controller.err.log 252 bytes
+[08:24:14] log file: controller.out.log 2 bytes
+[08:24:14] log file: harness.log 20202 bytes
+[08:24:14] log file: host.console.jsonl 145 bytes
+[08:24:14] log file: host.err.log 264 bytes
+[08:24:14] log file: host.out.log 2 bytes
+[08:24:14] log file: packaged-restart.console.jsonl 178 bytes
+[08:24:14] log file: packaged-restart.err.log 0 bytes
+[08:24:14] log file: packaged-restart.out.log 0 bytes
+[08:24:14] log file: packaged.console.jsonl 178 bytes
+[08:24:14] log file: packaged.err.log 0 bytes
+[08:24:14] log file: packaged.out.log 0 bytes
+[08:24:14] log file: server-data.json 14 bytes
+[08:24:14] log file: server.err.log 0 bytes
+[08:24:14] log file: server.out.log 25 bytes
+[08:24:14] log file: store_1.json 912 bytes

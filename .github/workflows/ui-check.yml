@@ -15,6 +15,8 @@ jobs:
   # branch can run them without the file first having to exist on main.
   address:
     uses: ./.github/workflows/server-address-check.yml
+  clipboard:
+    uses: ./.github/workflows/clipboard-check.yml
   check:
     runs-on: windows-latest
     timeout-minutes: 20

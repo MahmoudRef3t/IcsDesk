@@ -278,14 +278,18 @@ try {
   $dlg = $null
   $deadline = (Get-Date).AddSeconds(40)
   $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
+  $seen = @{}
   while ((Get-Date) -lt $deadline -and -not $dlg) {
     $kids = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
     foreach ($k in $kids) {
-      try { $nm = $k.Current.Name; $cn = $k.Current.ClassName } catch { continue }
-      if ($cn -eq '#32770' -and $nm -like '*Ics*') { $dlg = $k; break }
+      try { $nm = $k.Current.Name; $cn = $k.Current.ClassName; $ct = $k.Current.ControlType.ProgrammaticName } catch { continue }
+      $key = "$cn|$nm"
+      if (-not $seen.ContainsKey($key)) { $seen[$key] = 1; Log ("window: class='" + $cn + "' name='" + $nm + "' type=" + $ct) }
+      if ($cn -eq '#32770' -or ($nm -like '*Ics*' -and $nm -ne 'Ics Desk')) { $dlg = $k; break }
     }
-    if (-not $dlg) { Start-Sleep -Milliseconds 500 }
+    if (-not $dlg) { Start-Sleep -Milliseconds 700 }
   }
+  Log ("windows seen: " + $seen.Count)
   $p3['permissionDialogAppeared'] = [bool]$dlg
   if ($dlg) {
     $p3['dialogTitle'] = $dlg.Current.Name

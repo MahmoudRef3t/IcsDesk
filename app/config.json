@@ -1,4 +1,26 @@
 {
-  "server": "http://localhost:8080",
-  "ice": []
+  "server": "https://icsdesk-signal.onrender.com",
+  "ice": [
+    { "urls": "stun:stun.relay.metered.ca:80" },
+    {
+      "urls": "turn:global.relay.metered.ca:80",
+      "username": "b51fd80f6918f6a59ffa3488",
+      "credential": "DguPsyMK1UTw1Z2c"
+    },
+    {
+      "urls": "turn:global.relay.metered.ca:80?transport=tcp",
+      "username": "b51fd80f6918f6a59ffa3488",
+      "credential": "DguPsyMK1UTw1Z2c"
+    },
+    {
+      "urls": "turn:global.relay.metered.ca:443",
+      "username": "b51fd80f6918f6a59ffa3488",
+      "credential": "DguPsyMK1UTw1Z2c"
+    },
+    {
+      "urls": "turns:global.relay.metered.ca:443?transport=tcp",
+      "username": "b51fd80f6918f6a59ffa3488",
+      "credential": "DguPsyMK1UTw1Z2c"
+    }
+  ]
 }

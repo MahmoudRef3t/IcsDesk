@@ -53,6 +53,7 @@ function normServer(v) {
 }
 function openSettings() {
   $('#sName').value = S.dev.name; $('#sSrv').value = S.dev.server;
+  const abSrv = $('#abSrv'); if (abSrv) abSrv.textContent = S.dev.server || '';
   $('#sIce').value = S.dev.ice && S.dev.ice.length ? JSON.stringify(S.dev.ice) : '';
   applyTheme(document.documentElement.dataset.theme);
   $('#setDlg').showModal();

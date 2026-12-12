@@ -47,6 +47,7 @@ jobs:
             "inside-asar $needle : $found"
             if (-not $found) { throw "packaged app is missing $needle" }
           }
+          Add-Type -AssemblyName System.Drawing
           $exe = Get-ChildItem 'app/dist/win-unpacked' -Filter 'Ics Desk.exe' | Select-Object -First 1
           $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
           "exe icon: $($ico.Width)x$($ico.Height)"

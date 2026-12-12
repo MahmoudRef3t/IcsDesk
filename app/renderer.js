@@ -322,7 +322,7 @@ async function startHost() {
       if (dc.label === 'chat') bindChat(dc);
       if (dc.label === 'file') bindFile(dc);
     };
-    const video = { frameRate: 30, width: { max: 1920 }, height: { max: 1080 } };
+    const video = { frameRate: { ideal: 30, max: 30 }, width: { max: 1280 }, height: { max: 720 } };
     let stream;
     try { stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: true }); }
     catch { stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: false }); }

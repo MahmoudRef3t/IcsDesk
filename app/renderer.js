@@ -151,6 +151,18 @@ function connectWS() {
       return;
     }
     if (m.type === 'pong') { S.lastPong = Date.now(); return; }
+    /* Refused before registration: the server answers {type:'error', code:4004} when its
+       rate limiter turns this device away, then closes. That close frame does not always
+       survive the host's proxy, so without this the socket would sit dead and the app
+       would look connected forever. Say why, drop the socket ourselves, retry on backoff. */
+    if (m.type === 'error' && !S.wsReady) {
+      if (!S.wsTry) toast(m.message || 'تعذّر الاتصال بالخادم', 'err');
+      if (S.ws === ws) S.ws = null;          // so onclose does not schedule a second retry
+      clearTimeout(S.wsTimer); clearInterval(S.beat); setNet(false);
+      try { ws.close(); } catch { }
+      S.wsTimer = setTimeout(connectWS, Math.min(15000, 1000 * 2 ** S.wsTry++));
+      return;
+    }
     if (S.wsReady) onMsg(m);
   };
 }

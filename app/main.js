@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, screen, shell, Menu, globalShortcut, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, screen, shell, Menu, globalShortcut, powerSaveBlocker, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -110,6 +110,22 @@ ipcMain.on('approval-answer', (_e, msg) => {
   if (!done) return;
   approvals.delete(msg.rid);
   done(msg.mode === 'control' || msg.mode === 'view' ? msg.mode : null);
+});
+
+// Clipboard access is only available to the focused application window.
+function clipboardFromDesk(e) {
+  return !!win && !win.isDestroyed() && win.isFocused() && e.sender === win.webContents
+    && e.senderFrame === win.webContents.mainFrame;
+}
+ipcMain.handle('clipboard-read', e => {
+  if (!clipboardFromDesk(e)) return null;
+  const text = clipboard.readText();
+  return text && Buffer.byteLength(text, 'utf8') <= 8192 ? text : null;
+});
+ipcMain.handle('clipboard-write', (e, text) => {
+  if (!clipboardFromDesk(e) || typeof text !== 'string' || !text || Buffer.byteLength(text, 'utf8') > 8192) return false;
+  clipboard.writeText(text);
+  return true;
 });
 
 // ---- received files ----

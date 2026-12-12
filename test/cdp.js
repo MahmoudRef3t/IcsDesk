@@ -55,6 +55,7 @@ class CDP {
       if (m.id && this.pending.has(m.id)) {
         const p = this.pending.get(m.id);
         this.pending.delete(m.id);
+        clearTimeout(p.t);
         if (m.error) p.rej(new Error(m.error.message));
         else p.res(m.result);
       } else if (m.method && this.onEvent) {
@@ -66,11 +67,11 @@ class CDP {
   send(method, params = {}) {
     const id = ++this.seq;
     return new Promise((res, rej) => {
-      this.pending.set(id, { res, rej });
-      this.ws.send(JSON.stringify({ id, method, params }));
-      setTimeout(() => {
+      const t = setTimeout(() => {
         if (this.pending.has(id)) { this.pending.delete(id); rej(new Error('timeout ' + method)); }
       }, 30000);
+      this.pending.set(id, { res, rej, t });
+      this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
 }
@@ -317,7 +318,7 @@ async function main() {
   }
 }
 
-main().catch(e => {
+main().then(() => process.exit(0)).catch(e => {
   console.log(JSON.stringify({ ok: false, error: String(e && e.message ? e.message : e) }));
   process.exit(1);
 });

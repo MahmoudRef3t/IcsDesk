@@ -324,6 +324,7 @@ async function startController() {
   S.dc.move = pc.createDataChannel('move', { ordered: false, maxRetransmits: 0 });
   S.dc.chat = pc.createDataChannel('chat');
   S.dc.file = pc.createDataChannel('file');
+  if (S.mode === 'control') setupClipboard(pc.createDataChannel('desk-clipboard-v1'));
   bindChat(S.dc.chat); bindFile(S.dc.file);
   const vidTr = pc.addTransceiver('video', { direction: 'recvonly' });
   // Prefer H.264 for the screen stream: on Windows it can be hardware encoded,
@@ -357,6 +358,7 @@ async function startHost() {
         dc.onmessage = ev => { if (S.mode === 'control') { try { window.native.input(JSON.parse(ev.data)); } catch {} } };
       if (dc.label === 'chat') bindChat(dc);
       if (dc.label === 'file') bindFile(dc);
+      if (dc.label === 'desk-clipboard-v1' && S.mode === 'control') setupClipboard(dc);
     };
     const video = { frameRate: 30, width: { max: 1920 }, height: { max: 1080 } };
     let stream;
@@ -479,7 +481,73 @@ function openSession() {
   $('#panel').classList.add('closed'); $('#badge').classList.add('hidden');
   updateAudioUI(); prevStat = null; pokeBar();
 }
+/* Clipboard values are held only in memory and applied by a local button press. */
+let clipboardLink = null;
+let incomingClipboard = null;
+function paintClipboard() {
+  const ready = !!clipboardLink && clipboardLink.ready();
+  $('#clipOpen').hidden = !ready;
+  $('#clipOpen').classList.toggle('hidden', !ready);
+  $('#clipSend').disabled = !ready;
+  $('#clipCopy').disabled = !ready || incomingClipboard === null;
+}
+function setupClipboard(channel) {
+  const pc = S.pc;
+  if (clipboardLink && S.dc.clipboard === channel) return;
+  if (S.dc.clipboard) { try { S.dc.clipboard.close(); } catch {} }
+  incomingClipboard = null;
+  S.dc.clipboard = channel;
+  clipboardLink = bindDeskClipboard({
+    channel,
+    isAllowed: () => S.pc === pc && S.dc.clipboard === channel && !!S.role && S.mode === 'control',
+    refresh: paintClipboard,
+    receive: text => {
+      incomingClipboard = text;
+      $('#clipStatus').textContent = "وصل نص من الطرف الآخر. انسخه لاستخدامه على هذا الجهاز.";
+      $('#clipOpen').classList.add('primary');
+      paintClipboard();
+    }
+  });
+  paintClipboard();
+}
+function clearClipboard() {
+  clipboardLink = null;
+  incomingClipboard = null;
+  $('#clipOpen').classList.remove('primary');
+  $('#clipStatus').textContent = "مشاركة النص عند الطلب فقط.";
+  if ($('#clipDialog').open) $('#clipDialog').close();
+  paintClipboard();
+}
+$('#clipOpen').onclick = () => { if (!$('#clipDialog').open) $('#clipDialog').showModal(); };
+$('#clipSend').onclick = async () => {
+  const link = clipboardLink;
+  if (!link || !link.ready()) return;
+  let text;
+  try { text = await window.native.readClipboard(); } catch {}
+  if (clipboardLink !== link || !link.ready()) return;
+  if (!text) return toast("انسخ نصاً أولاً، ثم جرّب مرة أخرى.", 'err');
+  if (!link.withinLimit(text)) return toast("حجم النص يتجاوز 8 كيلوبايت.", 'err');
+  if (!link.sendText(text)) return toast("تعذّر إرسال النص. جرّب مرة أخرى.", 'err');
+  toast("تم إرسال النص");
+};
+$('#clipCopy').onclick = async () => {
+  const link = clipboardLink, text = incomingClipboard;
+  if (!link || !link.ready() || text === null) return;
+  let ok = false;
+  try { ok = await window.native.writeClipboard(text); } catch {}
+  if (clipboardLink !== link) return;
+  if (!ok) return toast("تعذّر نسخ النص", 'err');
+  if (incomingClipboard === text) {
+    incomingClipboard = null;
+    $('#clipOpen').classList.remove('primary');
+    $('#clipStatus').textContent = "مشاركة النص عند الطلب فقط.";
+    paintClipboard();
+  }
+  toast("تم النسخ إلى الحافظة");
+};
+
 function endSession(notify) {
+  clearClipboard();
   if (notify && S.peerId) send({ type: 'end', to: S.peerId });
   const wasActive = !!S.role;
   window.native.inputReset(); window.native.keepAwake(false);

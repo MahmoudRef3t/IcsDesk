@@ -91,6 +91,15 @@ jobs:
           Eval 'save-settings' $null | Out-Null
           Start-Sleep -Milliseconds 800
           $s3 = Eval 'settings-server' $null
+          # a picture of the dialog with the tick row showing, so the row can be
+          # looked at instead of assumed
+          $png = Join-Path $PWD 'settings-local-row.png'
+          & $node test/cdp.js shot 9333 $png 2>&1 | Select-Object -Last 1
+          if (Test-Path $png) {
+            "shot saved $((Get-Item $png).Length) bytes"
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($png))
+            for ($i = 0; $i -lt $b64.Length; $i += 800) { 'SHOTCHUNK:' + $b64.Substring($i, [Math]::Min(800, $b64.Length - $i)) }
+          } else { 'shot missing' }
           "after refused save: dialogOpen=$($s3.value.dialogOpen) toast='$($s3.value.toast)'"
           if (-not $s3.value.dialogOpen) { $fails += 'the dialog closed on a loopback address without the tick' }
           $onDisk2 = (Get-Content -Raw $store | ConvertFrom-Json).server

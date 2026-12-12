@@ -160,6 +160,30 @@ const SNIPPETS = {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     return el.value;`,
 
+  'clip-open': `
+    document.querySelector('#clipOpen').click();
+    return { open: document.querySelector('#clipDialog').open };`,
+
+  'clip-send': `
+    document.querySelector('#clipSend').click();
+    return true;`,
+
+  'clip-state': `
+    const o = document.querySelector('#clipOpen');
+    return {
+      shown: !o.hidden,
+      primary: o.classList.contains('primary'),
+      dialogOpen: document.querySelector('#clipDialog').open,
+      status: document.querySelector('#clipStatus').textContent.trim(),
+      sendDisabled: document.querySelector('#clipSend').disabled,
+      copyDisabled: document.querySelector('#clipCopy').disabled,
+      toast: document.querySelector('#toast').textContent.trim()
+    };`,
+
+  'clip-copy': `
+    document.querySelector('#clipCopy').click();
+    return true;`,
+
   'settings-server': `
     return {
       srv: document.querySelector('#sSrv').value,

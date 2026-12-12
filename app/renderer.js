@@ -650,6 +650,8 @@ function bindFile(dc) {
 // ---------- boot: no login, the device ID is created once and never changes ----------
 (async () => {
   S.dev = await window.native.getStore();
+  const abv = new URLSearchParams(location.search).get('v');
+  if (abv) $('#abVer').textContent = abv;
   applyTheme(S.dev.theme || 'light');
   $('#myId').textContent = fmtId(S.dev.id);
   $('#devName').textContent = S.dev.name;

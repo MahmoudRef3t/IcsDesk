@@ -468,14 +468,20 @@ foreach ($k in @($procs.Keys)) {
   try { if ($procs[$k] -and -not $procs[$k].HasExited) { Stop-Process -Id $procs[$k].Id -Force -ErrorAction SilentlyContinue } } catch {}
 }
 Start-Sleep -Seconds 2
-# chrome logs and the app's own store file
-foreach ($base in @($env:APPDATA, (Join-Path $env:RUNNER_TEMP 'ics-appdata-controller'))) {
+# copy chrome logs and the app store file
+$bases = @("$env:APPDATA", (Join-Path $env:RUNNER_TEMP 'ics-appdata-controller'))
+$n = 0
+foreach ($base in $bases) {
   if (-not (Test-Path $base)) { continue }
-  Get-ChildItem -Path $base -Recurse -Filter 'chrome_debug.log' -ErrorAction SilentlyContinue | ForEach-Object {
-    Copy-Item $_.FullName (Join-Path $logs ("chrome_debug-" + ($_.Directory.Parent.Name -replace '[^\w-]', '_') + '.log')) -Force -ErrorAction SilentlyContinue
+  $hits = Get-ChildItem -Path $base -Depth 3 -Filter 'chrome_debug.log' -ErrorAction SilentlyContinue
+  foreach ($h in $hits) {
+    $n = $n + 1
+    Copy-Item -LiteralPath $h.FullName -Destination (Join-Path $logs ('chrome_debug_' + $n + '.log')) -Force -ErrorAction SilentlyContinue
   }
-  Get-ChildItem -Path $base -Recurse -Filter 'ics-desk.json' -ErrorAction SilentlyContinue | ForEach-Object {
-    Copy-Item $_.FullName (Join-Path $logs ("store-" + ($_.Directory.Parent.Name -replace '[^\w-]', '_') + '.json")) -Force -ErrorAction SilentlyContinue
+  $hits2 = Get-ChildItem -Path $base -Depth 3 -Filter 'ics-desk.json' -ErrorAction SilentlyContinue
+  foreach ($h in $hits2) {
+    $n = $n + 1
+    Copy-Item -LiteralPath $h.FullName -Destination (Join-Path $logs ('store_' + $n + '.json')) -Force -ErrorAction SilentlyContinue
   }
 }
 Get-ChildItem -Path $logs -ErrorAction SilentlyContinue | ForEach-Object { Log ("log file: " + $_.Name + " " + $_.Length + " bytes") }

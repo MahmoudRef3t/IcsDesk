@@ -115,6 +115,8 @@ jobs:
         with:
           name: test-artifacts
           path: test-artifacts
+      # Copies the screenshots and logs to the evidence branch through the API,
+      # so they can be read without downloading the artifact zip.
       - name: Publish evidence to a branch
         if: always()
         shell: bash
@@ -137,50 +139,3 @@ jobs:
               fi
             fi
           done
-
-  # Runs the built app on a real Windows machine and reports what happens.
-  test-windows:
-    needs: build
-    runs-on: windows-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
-      - name: Install server deps
-        working-directory: server
-        run: npm install
-      - uses: actions/download-artifact@v4
-        with:
-          name: IcsDesk-Windows
-          path: ${{ runner.temp }}/art/IcsDesk-Windows
-      - uses: actions/download-artifact@v4
-        with:
-          name: IcsDesk-unpacked
-          path: ${{ runner.temp }}/art/IcsDesk-unpacked
-      - name: Run acceptance tests
-        shell: powershell
-        run: ./test/run-tests.ps1
-      - name: Upload test artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-artifacts
-          path: test-artifacts
-      - name: Publish evidence to a branch
-        if: always()
-        shell: bash
-        run: |
-          set -x
-          ls -la test-artifacts || true
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B evidence
-          mkdir -p evidence
-          cp -r test-artifacts/. evidence/ 2>/dev/null || true
-          ls -la evidence | head -20
-          git add -f evidence
-          git status --short | head -20
-          git commit -m "test evidence" || echo "no changes to commit"
-          git push -f origin evidence 2>&1 || echo "PUSH FAILED"

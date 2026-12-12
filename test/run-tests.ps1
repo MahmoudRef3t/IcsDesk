@@ -36,8 +36,21 @@ function Eval([int]$port, [string]$snip, $arg) {
 }
 function Shot([int]$port, [string]$name) {
   $p = Join-Path $shots ($name + '.png')
-  $raw = Node @('shot', "$port", "$p")
-  Log "shot $name -> $raw"
+  # A single stuck screenshot must not hang the whole check: give it 20s, then
+  # kill it, log it, and carry on. An earlier run sat here until the job timeout.
+  $so = Join-Path $logs ('shot_' + $name + '.out')
+  $se = Join-Path $logs ('shot_' + $name + '.err')
+  try {
+    $proc = Start-Process -FilePath $node -ArgumentList @($cdpJs, 'shot', "$port", "$p") -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
+    if (-not $proc.WaitForExit(20000)) {
+      try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+      Log "shot $name TIMED OUT after 20s"
+      return
+    }
+    Log ("shot $name -> exit " + $proc.ExitCode + " file=" + (Test-Path $p))
+  } catch {
+    Log "shot $name FAILED: $_"
+  }
 }
 function DesktopShot([string]$name) {
   $p = Join-Path $shots ($name + '.png')
@@ -273,61 +286,31 @@ try {
   Shot $ctlPort '06-connecting-overlay'
   $p3['connectingState'] = (Eval $ctlPort 'state' $null).value
 
-  # wait for the native permission dialog on the host
-  Log 'waiting for the native permission dialog on the host...'
-  $dlg = $null
-  $deadline = (Get-Date).AddSeconds(40)
-  $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
-  $seen = @{}
-  while ((Get-Date) -lt $deadline -and -not $dlg) {
-    $kids = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($k in $kids) {
-      try { $nm = $k.Current.Name; $cn = $k.Current.ClassName; $ct = $k.Current.ControlType.ProgrammaticName } catch { continue }
-      $key = "$cn|$nm"
-      if (-not $seen.ContainsKey($key)) { $seen[$key] = 1; Log ("window: class='" + $cn + "' name='" + $nm + "' type=" + $ct) }
-      if ($cn -eq '#32770' -or ($nm -like '*Ics*' -and $nm -ne 'Ics Desk')) { $dlg = $k; break }
-    }
-    if (-not $dlg) { Start-Sleep -Milliseconds 700 }
+  # wait for the in-app approval panel on the host
+  # The approval moved into the app window, so there is no native dialog to find
+  # any more. Wait until the host renderer reports the request, then click the
+  # full-control button in the panel. Clicking before the panel has painted does
+  # nothing, so give it a moment and take a picture first.
+  Log 'waiting for the in-app approval panel on the host...'
+  $p3['permissionDialogAppeared'] = $false
+  $gotRequest = $false
+  $deadline = (Get-Date).AddSeconds(45)
+  while ((Get-Date) -lt $deadline -and -not $gotRequest) {
+    $st = Eval $hostPort 'state' $null
+    if ($st.value -and $st.value.peerId) { $gotRequest = $true; $p3['hostSawRequest'] = $st.value.peerId }
+    else { Start-Sleep -Milliseconds 700 }
   }
-  Log ("windows seen: " + $seen.Count)
-  $p3['permissionDialogAppeared'] = [bool]$dlg
-  if ($dlg) {
-    $p3['dialogTitle'] = $dlg.Current.Name
-    Log ("dialog found: title='" + $dlg.Current.Name + "' class=" + $dlg.Current.ClassName + " hwnd=" + $dlg.Current.NativeWindowHandle)
-    [WinCap]::SetForegroundWindow([IntPtr]$dlg.Current.NativeWindowHandle) | Out-Null
-    Start-Sleep -Milliseconds 400
-    $dlgShot = Join-Path $shots '07-permission-dialog.png'
-    $saved = $false
-    try { $saved = [WinCap]::Save([IntPtr]$dlg.Current.NativeWindowHandle, $dlgShot) } catch { Log "PrintWindow failed: $_" }
-    $p3['dialogScreenshot'] = [bool](Test-Path $dlgShot)
-    Log "dialog PrintWindow ok=$saved file=$dlgShot"
-    DesktopShot '07b-desktop-with-permission-dialog'
-
-    $btnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
-    $btns = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
-    $names = @()
-    foreach ($b in $btns) { $names += $b.Current.Name }
-    $p3['dialogButtons'] = $names
-    Log ("dialog buttons (" + $names.Count + "): " + (($names | ForEach-Object { $_ }) -join ' | '))
-    $invoked = $false
-    # buttons are declared in order: full control, view only, reject
-    if ($btns.Count -ge 1) {
-      try {
-        $pat = $btns[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-        $pat.Invoke()
-        $invoked = $true
-        $p3['invokedButton'] = $btns[0].Current.Name
-      } catch { Log "invoke failed: $_" }
-    }
-    if (-not $invoked) {
-      Log 'falling back to keyboard on the dialog'
-      [System.Windows.Forms.SendKeys]::SendWait('{TAB}{ENTER}')
-      $p3['invokedButton'] = 'keyboard-fallback'
-    }
-    Log "invoked: $($p3['invokedButton'])"
+  $p3['approvalPanelAppeared'] = $gotRequest
+  if ($gotRequest) {
+    Start-Sleep -Seconds 2
+    Shot $hostPort '07-approval-panel'
+    DesktopShot '07b-desktop-with-approval-panel'
+    $click = Eval $hostPort 'click-sel' '#apControl'
+    $p3['invokedButton'] = '#apControl (full control)'
+    Log ("clicked the approval panel -> " + ($click | ConvertTo-Json -Compress))
   } else {
-    Log 'no permission dialog appeared within 40s'
-    DesktopShot '07b-desktop-no-dialog'
+    Log 'the host never reported an incoming request within 45s'
+    DesktopShot '07b-desktop-no-panel'
   }
 
   # wait for the session to go live on the controller
@@ -465,6 +448,26 @@ try {
   DesktopShot '99-desktop-at-error'
 }
 $report['point3_session'] = $p3
+
+# ---------------------------------------------------------------- 3b. verdict
+# This job is the check that the built app actually works. It used to only write
+# a report, so it could go green with nothing connected; now it fails when the
+# core of the session did not happen.
+$fail = @()
+if (-not $p3['hostSawRequest']) { $fail += 'the host never saw the incoming request' }
+if (-not $p3['approvalPanelAppeared']) { $fail += 'the in-app approval panel never appeared' }
+$liveStats = $p3['controllerStatsFirstLive']
+if (-not $liveStats) {
+  $fail += 'the controller never reported a live session'
+} elseif (-not $liveStats.inbound -or [int]$liveStats.inbound.framesDecoded -le 0) {
+  $fail += 'no video frames arrived at the controller'
+}
+if ($fail.Count -gt 0) {
+  $msg = 'acceptance checks failed: ' + ($fail -join '; ')
+  Log ('VERDICT: FAIL - ' + $msg)
+  throw $msg
+}
+Log 'VERDICT: PASS - the request arrived, the panel was answered, and video streamed'
 
 # ---------------------------------------------------------------- 4. teardown + logs
 Log '=== stage 4: collect logs and stop processes ==='

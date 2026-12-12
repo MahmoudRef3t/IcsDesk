@@ -115,3 +115,15 @@ jobs:
         with:
           name: test-artifacts
           path: test-artifacts
+      - name: Publish evidence to a branch
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          cp -r test-artifacts/. evidence/ 2>/dev/null || true
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B evidence
+          git add -f evidence
+          git commit -m "test evidence" || echo "nothing to commit"
+          git push -f origin evidence

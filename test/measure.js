@@ -234,6 +234,19 @@ async function main() {
     }
 
 
+    if (cmd === 'eval-approve') {
+      const r = await evaluate(call, '(() => { const b = document.querySelector("#approve"); const n = document.querySelector("#apName"); const i = document.querySelector("#apId"); return { visible: !!b && !b.classList.contains("hidden"), name: n ? n.textContent : null, id: i ? i.textContent : null }; })()');
+      console.log(JSON.stringify(r));
+      return;
+    }
+
+    if (cmd === 'click') {
+      const sel = String(rest[0] || '');
+      const r = await evaluate(call, '(() => { const el = document.querySelector(' + JSON.stringify(sel) + '); if (!el) return "missing"; el.click(); return "clicked"; })()');
+      console.log(JSON.stringify({ selector: sel, result: r, state: await evaluate(call, EXPR_STATE) }));
+      return;
+    }
+
     if (cmd === 'shot') {
       // Capture the app window itself, so the log carries a real picture of the session.
       await call('Page.enable', {});

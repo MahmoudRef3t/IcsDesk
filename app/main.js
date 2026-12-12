@@ -187,7 +187,9 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.on('render-process-gone', () => { releaseAll(); win.reload(); });
-  win.loadFile('index.html');
+  // The window shows its own version; hand it the packaged one so the About line
+  // can never drift from the build.
+  win.loadFile('index.html', { query: { v: app.getVersion() } });
 }
 
 // only one instance at a time

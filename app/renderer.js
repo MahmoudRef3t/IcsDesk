@@ -51,14 +51,24 @@ function normServer(v) {
   v = String(v).trim().replace(/\/+$/, '');
   return /^https?:\/\//i.test(v) ? v : 'http://' + v;
 }
+// A loopback address means "a server on this same PC". It only works if one is
+// actually running there, so it is never a silent default.
+const isLoop = v => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?\/?$/i.test(String(v || '').trim());
+function toggleLocalRow() {
+  const loop = isLoop(normServer($('#sSrv').value || S.dev.server));
+  $('#sLocalRow').classList.toggle('hidden', !loop);
+}
 function openSettings() {
   $('#sName').value = S.dev.name; $('#sSrv').value = S.dev.server;
+  $('#sLocal').checked = !!S.dev.localServer;
+  toggleLocalRow();
   const abSrv = $('#abSrv'); if (abSrv) abSrv.textContent = S.dev.server || '';
   $('#sIce').value = S.dev.ice && S.dev.ice.length ? JSON.stringify(S.dev.ice) : '';
   applyTheme(document.documentElement.dataset.theme);
   $('#setDlg').showModal();
 }
 $('#btnSet').onclick = $('#offSet').onclick = openSettings;
+$('#sSrv').addEventListener('input', toggleLocalRow);
 $('#setForm').addEventListener('submit', e => {
   if (e.submitter && e.submitter.value !== 'ok') return;
   e.preventDefault();
@@ -67,8 +77,13 @@ $('#setForm').addEventListener('submit', e => {
   if (raw) { try { ice = JSON.parse(raw); if (!Array.isArray(ice)) throw 0; } catch { return toast('صيغة خوادم TURN غير صحيحة', 'err'); } }
   const name = $('#sName').value.trim().slice(0, 30) || S.dev.name;
   const server = normServer($('#sSrv').value || S.dev.server);
+  // Refuse a loopback address unless the person ticked that they run a server on
+  // this PC. Silently saving one is what left a machine dialling itself.
+  if (isLoop(server) && !$('#sLocal').checked) {
+    return toast('العنوان ده محلي (localhost)، يعني سيرفر جوّه الجهاز ده. لو مش بتشغّل سيرفر محلي، رجّع عنوان السيرفر الجاهز.', 'err');
+  }
   const reconnect = name !== S.dev.name || server !== S.dev.server;
-  persist({ name, server, ice });
+  persist({ name, server, ice, localServer: isLoop(server) && $('#sLocal').checked });
   $('#devName').textContent = name;
   $('#setDlg').close();
   if (reconnect) { const old = S.ws; S.ws = null; if (old) old.close(); clearTimeout(S.wsTimer); S.wsTry = 0; setNet(false); connectWS(); }

@@ -21,6 +21,6 @@
     "productName": "Ics Desk",
     "files": ["**/*"],
     "asarUnpack": ["node_modules/@nut-tree-fork/**/*"],
-    "win": { "target": ["nsis", "portable"] }
+    "win": { "target": ["nsis", "portable"], "icon": "build/icon.png" }
   }
 }

@@ -1,0 +1,64 @@
+name: Settings screen check
+
+# Packs the app, opens the settings dialog in the real window, and prints a
+# picture of it, so a wording or layout change can be looked at instead of
+# assumed. Nothing here touches the signaling server.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Restore the app icon from base64
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path app/build | Out-Null
+          if (Test-Path app/build/icon.b64) {
+            $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+            [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
+          }
+      - name: Install app deps
+        working-directory: app
+        run: npm install
+      - name: Pack the app
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --dir
+      - name: Install server deps (for the CDP client)
+        working-directory: server
+        run: npm install
+      - name: Open settings and photograph it
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $exe = (Get-ChildItem app/dist/win-unpacked -Filter 'Ics Desk.exe' | Select-Object -First 1).FullName
+          "exe: $exe"
+          $port = 9333
+          $p = Start-Process -FilePath $exe -ArgumentList @("--remote-debugging-port=$port") -PassThru
+          $up = $false
+          for ($i = 0; $i -lt 40; $i++) {
+            Start-Sleep -Seconds 2
+            try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/version" -TimeoutSec 3 | Out-Null; $up = $true; break } catch {}
+          }
+          "devtools up: $up"
+          if (-not $up) { throw 'app never exposed the devtools endpoint' }
+          Start-Sleep -Seconds 4
+          $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+          & $node test/measure.js $port click '#btnSet' | Select-Object -Last 2
+          Start-Sleep -Seconds 2
+          $out = & $node test/measure.js $port shot "$PWD\settings.png" 2>&1
+          $out | Where-Object { "$_" -match '^SHOTCHUNK:' } | ForEach-Object { "$_" }
+          $out | Where-Object { "$_" -notmatch '^SHOTCHUNK:' } | ForEach-Object { "note: $_" }
+          if (Test-Path "$PWD\settings.png") { "saved " + (Get-Item "$PWD\settings.png").Length + ' bytes' }
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue

@@ -1,0 +1,128 @@
+name: AnyDesk comparison
+
+# Same two Windows runners as the Ics Desk session test, but running AnyDesk
+# instead: the host installs AnyDesk, sets an unattended password, publishes its
+# ID, and paints a full-screen animation. The controller connects with that ID
+# and password, then screenshots its own screen so AnyDesk's own status line can
+# be read from the picture. Nothing here is inferred: the numbers come from what
+# AnyDesk itself shows.
+
+on:
+  workflow_dispatch:
+    inputs:
+      settle:
+        description: 'Seconds to let the session settle before the screenshot'
+        required: false
+        default: '45'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  host:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install AnyDesk and publish the ID
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ad = 'C:\Program Files (x86)\AnyDesk\AnyDesk.exe'
+          if (-not (Test-Path $ad)) {
+            Invoke-WebRequest -Uri 'https://download.anydesk.com/AnyDesk.exe' -OutFile "$env:TEMP\AnyDesk-setup.exe"
+            Start-Process -FilePath "$env:TEMP\AnyDesk-setup.exe" -ArgumentList '--install', 'C:\Program Files (x86)\AnyDesk', '--start-with-win', '--silent' -Wait
+          }
+          $deadline = (Get-Date).AddMinutes(3)
+          while (-not (Test-Path $ad) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 5 }
+          if (-not (Test-Path $ad)) { throw 'AnyDesk did not install' }
+          Start-Sleep -Seconds 15
+          $pw = 'IcsDeskTest123'
+          $pw | & $ad --set-password
+          Start-Sleep -Seconds 5
+          $id = ''
+          for ($i = 0; $i -lt 30; $i++) {
+            $id = ((& $ad --get-id) | Out-String).Trim()
+            if ($id -match '\d') { break }
+            Start-Sleep -Seconds 5
+          }
+          "anydesk id: [$id]"
+          if ($id -notmatch '\d') { throw 'AnyDesk returned no ID' }
+          Set-Content -Path "$PWD\anydesk-id.txt" -Value $id -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: anydesk-id
+          path: anydesk-id.txt
+      - name: Paint the desktop so the encoder has real work
+        shell: powershell
+        run: |
+          Start-Process -FilePath 'powershell' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"$PWD\test\animate.ps1",'-Seconds','420' -WindowStyle Hidden
+          Start-Sleep -Seconds 6
+          'animation started'
+      - name: Stay connected
+        shell: powershell
+        run: |
+          Start-Sleep -Seconds 300
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\anydesk-host.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          "host screen saved $($b.Width)x$($b.Height)"
+
+  controller:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install AnyDesk
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ad = 'C:\Program Files (x86)\AnyDesk\AnyDesk.exe'
+          if (-not (Test-Path $ad)) {
+            Invoke-WebRequest -Uri 'https://download.anydesk.com/AnyDesk.exe' -OutFile "$env:TEMP\AnyDesk-setup.exe"
+            Start-Process -FilePath "$env:TEMP\AnyDesk-setup.exe" -ArgumentList '--install', 'C:\Program Files (x86)\AnyDesk', '--start-with-win', '--silent' -Wait
+          }
+          $deadline = (Get-Date).AddMinutes(3)
+          while (-not (Test-Path $ad) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 5 }
+          if (-not (Test-Path $ad)) { throw 'AnyDesk did not install' }
+          'installed'
+      - name: Fetch the host ID
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $id = ''
+          for ($i = 0; $i -lt 60; $i++) {
+            gh run download $env:RUN_ID -n anydesk-id -D "$PWD\id" 2>$null
+            if (Test-Path "$PWD\id\anydesk-id.txt") { $id = (Get-Content "$PWD\id\anydesk-id.txt" -Raw).Trim(); break }
+            Start-Sleep -Seconds 6
+          }
+          "host id: [$id]"
+          if (-not $id) { throw 'never saw the host artifact' }
+      - name: Connect and screenshot the session
+        shell: powershell
+        env:
+          SETTLE: ${{ inputs.settle }}
+        run: |
+          $ad = 'C:\Program Files (x86)\AnyDesk\AnyDesk.exe'
+          $id = (Get-Content "$PWD\id\anydesk-id.txt" -Raw).Trim()
+          $pw = 'IcsDeskTest123'
+          Start-Sleep -Seconds 5
+          $pw | & $ad $id --with-password
+          "connect requested for $id"
+          Start-Sleep -Seconds ([int]$env:SETTLE)
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $bmp.Save("$PWD\anydesk-session.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $procs = Get-Process -Name 'AnyDesk' -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Id):$($_.MainWindowTitle)" }
+          "anydesk windows: $($procs -join ' | ')"
+          "ANYDESKB64:" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\anydesk-session.png"))

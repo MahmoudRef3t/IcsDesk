@@ -168,18 +168,19 @@ jobs:
           $pw | & $ad $id --with-password
           "connect requested for $id"
           Start-Sleep -Seconds 25
-          # The service answers with a "Terminal Session" prompt (Console / User
-          # account). Accept it so the console desktop is what gets streamed.
+          # Two things can appear: a "Terminal Session" prompt to accept, or a
+          # "Network Timeout" with Retry. Press Enter for both, twice.
           Add-Type -AssemblyName System.Windows.Forms
-          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
-          Start-Sleep -Seconds 3
-          "terminal prompt dismissed"
+          for ($k = 0; $k -lt 2; $k++) {
+            [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+            Start-Sleep -Seconds 6
+            "attempt $k done"
+          }
           Start-Sleep -Seconds ([int]$env:SETTLE)
           foreach ($tr in @('C:\ProgramData\AnyDesk\ad.trace', 'C:\ProgramData\AnyDesk\ad_svc.trace')) {
             if (Test-Path $tr) {
               "trace: $tr"
-              Select-String -Path $tr -Pattern 'fps|bitrate|latency|frames' -ErrorAction SilentlyContinue |
-                Select-Object -Last 25 | ForEach-Object { 'TRACELINE: ' + $_.Line.Trim() }
+              Get-Content $tr -Tail 40 | ForEach-Object { 'TRACELINE: ' + $_.Trim() }
             }
           }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing

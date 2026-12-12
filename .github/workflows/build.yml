@@ -119,11 +119,15 @@ jobs:
         if: always()
         shell: bash
         run: |
-          mkdir -p evidence
-          cp -r test-artifacts/. evidence/ 2>/dev/null || true
+          set -x
+          ls -la test-artifacts || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B evidence
+          mkdir -p evidence
+          cp -r test-artifacts/. evidence/ 2>/dev/null || true
+          ls -la evidence | head -20
           git add -f evidence
-          git commit -m "test evidence" || echo "nothing to commit"
-          git push -f origin evidence
+          git status --short | head -20
+          git commit -m "test evidence" || echo "no changes to commit"
+          git push -f origin evidence 2>&1 || echo "PUSH FAILED"

@@ -186,7 +186,31 @@ try {
       if (-not $invoked) { [System.Windows.Forms.SendKeys]::SendWait('{TAB}{ENTER}'); $result.invokedButton = 'keyboard-fallback' }
       Log "accepted via: $($result.invokedButton)"
     } else {
-      Log 'no permission dialog within 150s'
+      Log 'no permission dialog found by UI Automation; falling back to the request state'
+      # UI Automation cannot see Electron's message box on this runner (it found
+      # a foreign window first, then nothing). The app itself tells us the
+      # request arrived: the host renderer sets its peer id while it waits on
+      # the dialog. Once that is true, focus the app window and accept with
+      # Tab+Enter (Tab moves to the first button, which is full control).
+      $gotRequest = $false
+      $deadline2 = (Get-Date).AddSeconds(120)
+      while ((Get-Date) -lt $deadline2 -and -not $gotRequest) {
+        $st = Measure-Cmd @("$port", 'state')
+        if ($st.peerId) { $gotRequest = $true; $result.hostSawRequest = $st.peerId }
+        else { Start-Sleep -Seconds 2 }
+      }
+      if ($gotRequest) {
+        try {
+          $wshell = New-Object -ComObject WScript.Shell
+          $wshell.AppActivate($result.pid) | Out-Null
+          Start-Sleep -Milliseconds 800
+          [System.Windows.Forms.SendKeys]::SendWait('{TAB}{ENTER}')
+          $result.invokedButton = 'keyboard-fallback-after-request'
+          Log 'sent Tab+Enter to the app window to accept the request'
+        } catch { Log "keyboard accept failed: $_" }
+      } else {
+        Log 'the host never saw an incoming request'
+      }
     }
   } else {
     # ---- 5b. connect to the host

@@ -56,7 +56,7 @@ function Wait-Port([int]$port, [int]$secs) {
   Log "wait $port -> $raw"
   return ($raw -match '"ok":true')
 }
-function Start-App([string]$exe, [string]$tag, [int]$port, [string]$appDataDir) {
+function Start-App([string]$exe, [string]$tag, [int]$port, [string]$appDataDir, [string]$userDataDir) {
   $out = Join-Path $logs "$tag.out.log"
   $err = Join-Path $logs "$tag.err.log"
   $oldAppData = $env:APPDATA
@@ -65,6 +65,7 @@ function Start-App([string]$exe, [string]$tag, [int]$port, [string]$appDataDir) 
     $env:APPDATA = $appDataDir
   }
   $argList = @("--remote-debugging-port=$port", '--enable-logging', '--v=0')
+  if ($userDataDir) { $argList += "--user-data-dir=$userDataDir" }
   Log "start $tag : $exe $($argList -join ' ') (APPDATA=$env:APPDATA)"
   $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
   $env:APPDATA = $oldAppData
@@ -247,7 +248,7 @@ try {
   if (-not (Test-Path $ctlDir)) { Copy-Item -Recurse -Force (Split-Path $exe) $ctlDir }
   $ctlExe = Join-Path $ctlDir (Split-Path $exe -Leaf)
   $p3['controllerExe'] = $ctlExe
-  $ctlP = Start-App $ctlExe 'controller' $ctlPort $ctlAppData
+  $ctlP = Start-App $ctlExe 'controller' $ctlPort $ctlAppData (Join-Path $env:RUNNER_TEMP 'udd-ctl')
   if (-not (Wait-Port $ctlPort 90)) { throw 'controller instance never exposed devtools' }
   Start-Watch $ctlPort 'controller'
   Eval $ctlPort 'log-install' $null | Out-Null

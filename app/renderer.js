@@ -256,6 +256,9 @@ function onLive() {
       const p = s.getParameters();
       if (!p.encodings || !p.encodings.length) p.encodings = [{}];
       p.encodings[0].maxBitrate = 8e6;
+      // Under a tight link, drop resolution before dropping frames: a remote
+      // desktop that stays responsive is more useful than a sharper slide show.
+      try { p.degradationPreference = 'maintain-framerate'; } catch {}
       s.setParameters(p).catch(() => {});
     });
   } else {
@@ -325,7 +328,7 @@ async function startHost() {
     catch { stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: false }); }
     S.stream = stream;
     S.screenTrack = stream.getVideoTracks()[0];
-    S.screenTrack.contentHint = 'motion';
+    S.screenTrack.contentHint = 'detail';
     S.screenTrack.onended = () => endSession(true);
     S.sysTrack = stream.getAudioTracks()[0] || null;
     S.sysOn = true; updateAudioUI();

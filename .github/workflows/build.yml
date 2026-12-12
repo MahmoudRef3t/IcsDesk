@@ -83,6 +83,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path icon-check | Out-Null
           $bmp.Save("$PWD/icon-check/exe-icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
           "extracted $($bmp.Width)x$($bmp.Height) from $($exe.Name)"
+          # Print the extracted icon as base64 so the picture can be inspected
+          # without downloading the artifact.
+          "ICONB64:" + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/icon-check/exe-icon.png"))
           $bmp.Dispose(); $ico.Dispose()
       - uses: actions/upload-artifact@v4
         with:

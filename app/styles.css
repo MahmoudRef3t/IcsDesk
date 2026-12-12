@@ -179,7 +179,7 @@ dialog::backdrop{background:var(--overlay);backdrop-filter:blur(4px)}
 dialog h2{margin-bottom:var(--s1)}
 #setDlg form{max-height:84vh;overflow-y:auto;padding-right:4px}
 #setDlg .row.end{position:sticky;bottom:0;background:var(--bg2);padding:8px 0 2px;margin-top:2px}
-#sLocalRow{display:flex;align-items:center;gap:8px;font-size:13px}
+#sLocalRow{display:inline-flex;align-items:center;gap:8px;font-size:13px}
 #sLocalRow input{margin:0;width:auto;height:auto;accent-color:#6A4DF4}
 .toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);z-index:50;background:var(--bg2);border:1px solid var(--line);color:var(--text);padding:11px 20px;border-radius:999px;font-size:14px;box-shadow:0 10px 30px rgba(20,24,60,.25);animation:rise .25s both}
 .toast.err{border-color:var(--danger);color:var(--danger)}

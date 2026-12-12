@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('native', {
   keepAwake: on => ipcRenderer.send('keep-awake', !!on),
   onEmergency: cb => ipcRenderer.on('emergency-stop', () => cb()),
   confirmIncoming: info => ipcRenderer.invoke('confirm-incoming', info),
+  onApproval: cb => ipcRenderer.on('approval-request', (_e, info) => cb(info)),
+  answerApproval: (rid, mode) => ipcRenderer.send('approval-answer', { rid, mode }),
   saveFile: (name, data) => ipcRenderer.invoke('save-file', { name, data }),
   revealFile: p => ipcRenderer.send('reveal-file', p)
 });

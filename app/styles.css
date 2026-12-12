@@ -174,7 +174,7 @@ label input,label textarea{margin-top:var(--s2);color:var(--text)}
 #xfers a{color:var(--cyan);cursor:pointer;text-decoration:underline}
 .ripple{position:absolute;width:10px;height:10px;border-radius:50%;border:2px solid var(--cyan);transform:translate(-50%,-50%);pointer-events:none;animation:rip .55s ease-out forwards;z-index:3}
 
-dialog{border:1px solid var(--line);border-radius:20px;padding:20px;width:400px;max-width:calc(100% - 32px);background:var(--bg2);color:var(--text);box-shadow:0 20px 60px rgba(20,24,60,.3)}
+dialog{border:1px solid var(--line);border-radius:20px;padding:20px;width:440px;max-width:calc(100% - 32px);background:var(--bg2);color:var(--text);box-shadow:0 20px 60px rgba(20,24,60,.3)}
 dialog::backdrop{background:var(--overlay);backdrop-filter:blur(4px)}
 dialog h2{margin-bottom:var(--s1)}
 #setDlg form{max-height:84vh;overflow-y:auto;padding-right:4px}

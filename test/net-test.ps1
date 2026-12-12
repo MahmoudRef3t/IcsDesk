@@ -21,8 +21,16 @@ $server    = $env:SERVER
 $exe       = $env:ICS_EXE
 $duration  = if ($env:DURATION_SECS) { [int]$env:DURATION_SECS } else { 45 }
 $port      = if ($env:CDP_PORT) { [int]$env:CDP_PORT } else { 9333 }
+# Device IDs must be unique per run. Two workflows running at the same time
+# would otherwise register the same two IDs on the signaling server and steal
+# each other's connection requests, which looks exactly like a failed session.
 $hostId    = '111111111'
 $ctlId     = '222222222'
+if ($env:RUN_ID) {
+  $n = ([int64]$env:RUN_ID) % 899999998
+  $hostId = ('{0:D9}' -f (100000000 + $n))
+  $ctlId  = ('{0:D9}' -f (100000001 + $n))
+}
 $hostSec   = ('a1' * 32)
 $ctlSec    = ('b2' * 32)
 
@@ -130,14 +138,26 @@ try {
     }
     $result.panelAppeared = $gotRequest
     if ($gotRequest) {
-      Start-Sleep -Seconds 1
-      $panelState = Measure-Cmd @("$port", 'eval-approve')
-      $result.panelVisible = $panelState.visible
-      $result.panelName = $panelState.name
-      $result.panelId = $panelState.id
-      $click = Measure-Cmd @("$port", 'click', '#apControl')
-      $result.invokedButton = '#apControl (تحكم كامل)'
-      Log ("clicked the panel button -> " + ($click | ConvertTo-Json -Compress))
+      # The renderer reports the request before the panel has painted. Clicking
+      # while it is still hidden does nothing, which is what killed an earlier
+      # run, so wait for the panel to actually be visible first.
+      $panelState = $null
+      $panelVisible = $false
+      $panelDeadline = (Get-Date).AddSeconds(20)
+      while ((Get-Date) -lt $panelDeadline) {
+        $panelState = Measure-Cmd @("$port", 'eval-approve')
+        if ($panelState.visible) { $panelVisible = $true; break }
+        Start-Sleep -Milliseconds 500
+      }
+      $result.panelVisible = $panelVisible
+      if ($panelState) { $result.panelName = $panelState.name; $result.panelId = $panelState.id }
+      if ($panelVisible) {
+        $click = Measure-Cmd @("$port", 'click', '#apControl')
+        $result.invokedButton = '#apControl (تحكم كامل)'
+        Log ("clicked the panel button -> " + ($click | ConvertTo-Json -Compress))
+      } else {
+        Log 'the approval panel never became visible; nothing was clicked'
+      }
     } else {
       Log 'the host never saw an incoming request'
     }

@@ -167,7 +167,21 @@ jobs:
           $pw = 'IcsDeskTest123'
           $pw | & $ad $id --with-password
           "connect requested for $id"
+          Start-Sleep -Seconds 25
+          # The service answers with a "Terminal Session" prompt (Console / User
+          # account). Accept it so the console desktop is what gets streamed.
+          Add-Type -AssemblyName System.Windows.Forms
+          [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+          Start-Sleep -Seconds 3
+          "terminal prompt dismissed"
           Start-Sleep -Seconds ([int]$env:SETTLE)
+          foreach ($tr in @('C:\ProgramData\AnyDesk\ad.trace', 'C:\ProgramData\AnyDesk\ad_svc.trace')) {
+            if (Test-Path $tr) {
+              "trace: $tr"
+              Select-String -Path $tr -Pattern 'fps|bitrate|latency|frames' -ErrorAction SilentlyContinue |
+                Select-Object -Last 25 | ForEach-Object { 'TRACELINE: ' + $_.Line.Trim() }
+            }
+          }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height

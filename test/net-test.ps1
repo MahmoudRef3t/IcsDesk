@@ -149,7 +149,7 @@ try {
           $btns = $k.FindAll([System.Windows.Automation.TreeScope]::Descendants,
                     (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)))
           $names = @(); foreach ($b in $btns) { $names += $b.Current.Name }
-          $isDialog = ($cn -eq '#32770') -or ($appPids -contains $wpid -and $names.Count -ge 2 -and ($names -match 'رفض|تحكم|مشاهدة|Reject|Control|View'))
+          $isDialog = ($appPids -contains $wpid) -and ($names.Count -ge 2) -and ($cn -eq '#32770' -or ($names -match 'رفض|تحكم|مشاهدة|Reject|Control|View'))
           if ($isDialog) {
             $dlg = $k
             $result.dialogTitle = $nm
@@ -203,6 +203,16 @@ try {
   }
 
   # ---- 6. measure the live session
+  # Give the encoder a moving picture first: an idle desktop produces almost no
+  # frames, so a baseline taken on it would measure nothing.
+  if ($role -eq 'host') {
+    try {
+      $anim = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $PWD 'test\animate.ps1'), '-Seconds', "$($duration + 60)") -PassThru -WindowStyle Minimized
+      $result.animationPid = $anim.Id
+      Start-Sleep -Seconds 4
+      Log 'animation started on the host desktop'
+    } catch { Log "animation failed to start: $_" }
+  }
   $cpu0 = CpuSeconds
   $t0 = Get-Date
   $m = Measure-Cmd @("$port", 'sample', '120', "$duration", '2000')
@@ -213,6 +223,17 @@ try {
   $result.cpuPercentOfOneCore = if ($elapsed -gt 0) { [math]::Round((($cpu1 - $cpu0) / $elapsed) * 100, 1) } else { $null }
   $result.measurement = $m
   $result.live = ($m.summary.connected -eq $true)
+
+  # ---- 7. a real picture of the session, carried in the log
+  if ($m.summary.connected -eq $true) {
+    $shotFile = Join-Path $PWD ("test-artifacts\session-" + $role + ".png")
+    New-Item -ItemType Directory -Force -Path (Split-Path $shotFile) | Out-Null
+    $shotRaw = RunNode @("$port", 'shot', $shotFile)
+    $shotInfo = ($shotRaw -split "`n" | Where-Object { $_ -match '"shot"' })
+    $result.shot = $shotInfo
+    Log ("shot: " + $shotInfo)
+    foreach ($line in ($shotRaw -split "`n")) { if ($line -match '^SHOTCHUNK:') { Write-Host $line } }
+  }
 
   $result.finalState = (Measure-Cmd @("$port", 'state'))
   $result.finishedAt = (Get-Date).ToString('o')

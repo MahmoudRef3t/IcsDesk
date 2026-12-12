@@ -38,12 +38,15 @@ $result = [ordered]@{
 function Log([string]$m) { Write-Host ("[{0}] {1}" -f (Get-Date).ToString('HH:mm:ss'), $m) }
 function Say($o) { Write-Host ("RESULT:" + $role + ":" + ($o | ConvertTo-Json -Depth 10 -Compress)) }
 
-function Node([string[]]$a) {
-  $o = & node (Join-Path $PWD 'test\measure.js') @a 2>&1
+# Note: do not name this function Node - PowerShell would resolve the bare
+# command `node` back to the function and recurse until the call depth overflows.
+$nodeExe = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+function RunNode([string[]]$a) {
+  $o = & $nodeExe (Join-Path $PWD 'test\measure.js') @a 2>&1
   return (($o | ForEach-Object { "$_" }) -join "`n")
 }
 function Measure-Cmd([string[]]$a) {
-  $raw = Node $a
+  $raw = RunNode $a
   Log ("measure " + ($a -join ' ') + " -> " + ($raw -replace "\s+", ' '))
   try { return ($raw | ConvertFrom-Json) } catch { return [pscustomobject]@{ error = $raw } }
 }

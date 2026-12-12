@@ -1,7 +1,7 @@
 {
   "name": "ics-desk",
   "productName": "Ics Desk",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Ics Desk - remote desktop control for Windows",
   "author": "Ics Desk",
   "main": "main.js",

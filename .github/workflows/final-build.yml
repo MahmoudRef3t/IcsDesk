@@ -42,7 +42,7 @@ jobs:
           if (-not (Test-Path $asar)) { throw 'app.asar is missing' }
           $bytes = [IO.File]::ReadAllBytes($asar)
           $text = [Text.Encoding]::UTF8.GetString($bytes)
-          foreach ($needle in @('approval-request','answerApproval','setCodecPreferences','aboutBox','contentHint','icsdesk-signal.onrender.com')) {
+          foreach ($needle in @('approval-request','answerApproval','setCodecPreferences','aboutBox','contentHint','icsdesk-signal.onrender.com','if (S.ws === ws) S.ws = null')) {
             $found = $text.Contains($needle)
             "inside-asar $needle : $found"
             if (-not $found) { throw "packaged app is missing $needle" }
@@ -51,6 +51,15 @@ jobs:
           $exe = Get-ChildItem 'app/dist/win-unpacked' -Filter 'Ics Desk.exe' | Select-Object -First 1
           $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
           "exe icon: $($ico.Width)x$($ico.Height)"
+      - name: Measure the installed size
+        shell: powershell
+        run: |
+          $dir = 'app/dist/win-unpacked'
+          $total = (Get-ChildItem $dir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          "INSTALLED-MB: $([math]::Round($total/1MB, 1))  ($total bytes)"
+          $loc = Join-Path $dir 'locales'
+          if (Test-Path $loc) { $lf = Get-ChildItem $loc -File; "LOCALES: $($lf.Count) files" }
+          Get-ChildItem 'app/dist' -File -Filter '*.exe' | ForEach-Object { "BUILT $($_.Name) : $($_.Length) bytes" }
       - name: Publish the release
         shell: powershell
         env:

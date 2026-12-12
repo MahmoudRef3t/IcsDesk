@@ -118,6 +118,59 @@ jobs:
       - name: Publish evidence to a branch
         if: always()
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          ls test-artifacts/shots || true
+          SHA=$(git rev-parse HEAD)
+          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/evidence -f sha=$SHA || echo "branch already exists"
+          for f in test-artifacts/shots/*.png test-artifacts/logs/*.log test-artifacts/logs/*.jsonl test-artifacts/report.md test-artifacts/report.json; do
+            if [ -f "$f" ]; then
+              dir=$(basename "$(dirname "$f")")
+              name="evidence/$dir/$(basename "$f")"
+              content=$(base64 -w0 "$f")
+              if gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$name" -f message="test evidence" -f content="$content" -f branch=evidence > /dev/null 2>&1; then
+                echo "uploaded $name"
+              else
+                echo "FAILED $name"
+              fi
+            fi
+          done
+
+  # Runs the built app on a real Windows machine and reports what happens.
+  test-windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server deps
+        working-directory: server
+        run: npm install
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-Windows
+          path: ${{ runner.temp }}/art/IcsDesk-Windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: ${{ runner.temp }}/art/IcsDesk-unpacked
+      - name: Run acceptance tests
+        shell: powershell
+        run: ./test/run-tests.ps1
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-artifacts
+          path: test-artifacts
+      - name: Publish evidence to a branch
+        if: always()
+        shell: bash
         run: |
           set -x
           ls -la test-artifacts || true

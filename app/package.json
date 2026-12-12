@@ -1,0 +1,26 @@
+{
+  "name": "ics-desk",
+  "productName": "Ics Desk",
+  "version": "2.0.0",
+  "description": "Ics Desk - remote desktop control for Windows",
+  "author": "Ics Desk",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.0"
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.icsdesk.app",
+    "productName": "Ics Desk",
+    "files": ["**/*"],
+    "asarUnpack": ["node_modules/@nut-tree-fork/**/*"],
+    "win": { "target": ["nsis", "portable"] }
+  }
+}

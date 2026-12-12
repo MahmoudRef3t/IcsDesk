@@ -176,60 +176,12 @@ function connect() {
   persist({ last: id }); S.peerId = id; showConn(true, id);
 }
 
-// ---------- incoming request: approval inside the app window ----------
-// Nothing starts until one of the three buttons is chosen. Focus starts on
-// رفض so a stray Enter can never grant control, and the timeout also rejects.
-function askApproval(name, id) {
-  return new Promise(resolve => {
-    const box = $('#approve');
-    const btnControl = $('#apControl'), btnView = $('#apView'), btnReject = $('#apReject');
-    $('#apName').textContent = name || 'جهاز';
-    $('#apId').textContent = id || '';
-    let left = 60;
-    $('#apLeft').textContent = '60';
-    box.classList.remove('hidden');
-
-    const finish = mode => {
-      clearInterval(timer);
-      document.removeEventListener('keydown', onKey, true);
-      btnControl.onclick = btnView.onclick = btnReject.onclick = null;
-      box.classList.add('hidden');
-      resolve(mode);
-    };
-    const onKey = e => {
-      if (e.key === 'Escape') { e.preventDefault(); return finish(null); }
-      if (e.key === 'Tab') {
-        // keep focus inside the panel, in the visible order of the three choices
-        e.preventDefault();
-        const order = [btnControl, btnView, btnReject];
-        const at = order.indexOf(document.activeElement);
-        const next = order[(at + (e.shiftKey ? order.length - 1 : 1) + order.length) % order.length];
-        next.focus();
-        return;
-      }
-      if (e.key === 'Enter' && box.contains(document.activeElement)) return; // the button handles it
-      if (e.key === 'Enter') { e.preventDefault(); finish(null); }
-    };
-    const timer = setInterval(() => {
-      left -= 1;
-      $('#apLeft').textContent = String(Math.max(0, left));
-      if (left <= 0) finish(null);            // timeout is a rejection, never an approval
-    }, 1000);
-
-    btnControl.onclick = () => finish('control');
-    btnView.onclick = () => finish('view');
-    btnReject.onclick = () => finish(null);
-    document.addEventListener('keydown', onKey, true);
-    setTimeout(() => btnReject.focus(), 60);
-  });
-}
-
 async function onMsg(m) {
   switch (m.type) {
     case 'incoming': {
       if (S.peerId) return send({ type: 'answer-request', to: m.from, accept: false });
       S.peerId = m.from;
-      const mode = await askApproval(m.name, fmtId(m.from));
+      const mode = await window.native.confirmIncoming({ name: m.name, id: fmtId(m.from) });
       if (!mode) { S.peerId = null; return send({ type: 'answer-request', to: m.from, accept: false }); }
       S.role = 'host'; S.mode = mode; S.peerName = m.name;
       S.ready = startHost();
@@ -258,7 +210,25 @@ async function onMsg(m) {
 // ---------- WebRTC ----------
 function iceServers() {
   const base = [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }];
-  return Array.isArray(S.dev.ice) ? base.concat(S.dev.ice) : base;
+  const own = Array.isArray(S.dev.ice) ? S.dev.ice : [];
+  const fromServer = Array.isArray(S.serverIce) ? S.serverIce : [];
+  return base.concat(own, fromServer);
+}
+
+// TURN credentials are not shipped in the app any more: the signaling server
+// hands them out at /ice from its own environment. They are kept in memory only,
+// so a rotated credential is never left behind in the device store.
+async function loadServerIce() {
+  try {
+    const base = String(S.dev.server || '').replace(/\/+$/, '');
+    if (!base) return;
+    const res = await fetch(base + '/ice', { cache: 'no-store' });
+    if (!res.ok) return;
+    const list = await res.json();
+    if (!Array.isArray(list)) return;
+    const known = new Set([].concat(Array.isArray(S.dev.ice) ? S.dev.ice : [], S.serverIce || []).map(x => x && x.urls));
+    S.serverIce = list.filter(x => x && x.urls && !known.has(x.urls));
+  } catch (e) { console.error('ice list unavailable', e && e.message); }
 }
 function makePC() {
   const pc = new RTCPeerConnection({ iceServers: iceServers() });
@@ -617,5 +587,6 @@ function bindFile(dc) {
   $('#peer').value = S.dev.last ? fmtId(S.dev.last) : '';
   renderContacts();
   show('home');
+  await loadServerIce();
   connectWS();
 })();

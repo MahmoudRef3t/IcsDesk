@@ -1,0 +1,99 @@
+name: Build Windows exe
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  # Cheap environment probe so the Windows desktop/session facts are recorded
+  # even if the acceptance test job fails early.
+  probe:
+    runs-on: windows-latest
+    steps:
+      - name: Probe the runner desktop
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path env-probe | Out-Null
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $info = [ordered]@{}
+          $info.screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "$($_.DeviceName) $($_.Bounds.Width)x$($_.Bounds.Height) primary=$($_.Primary)" })
+          $info.sessionId = (Get-Process -Id $PID).SessionId
+          $info.userInteractive = [Environment]::UserInteractive
+          $info.user = "$env:USERNAME"
+          $info.os = (Get-CimInstance Win32_OperatingSystem).Caption
+          $info.psVersion = $PSVersionTable.PSVersion.ToString()
+          $info | ConvertTo-Json | Out-File -Encoding utf8 env-probe/env-report.json
+          Get-Content env-probe/env-report.json
+          try {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+            $bmp.Save((Join-Path $PWD 'env-probe/desktop.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            "desktop capture ok: $($b.Width)x$($b.Height)" | Tee-Object -Append env-probe/env-report.txt
+          } catch {
+            "desktop capture failed: $_" | Tee-Object -Append env-probe/env-report.txt
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: env-probe
+          path: env-probe
+
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install
+        working-directory: app
+        run: npm install
+      - name: Build exe
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist
+      - name: List build output
+        shell: powershell
+        run: Get-ChildItem -Recurse app/dist -Include *.exe | ForEach-Object { "$($_.FullName) $([math]::Round($_.Length/1MB,1)) MB" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IcsDesk-Windows
+          path: app/dist/*.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: app/dist/win-unpacked/**
+
+  # Runs the built app on a real Windows machine and reports what happens.
+  test-windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server deps
+        working-directory: server
+        run: npm install
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-Windows
+          path: ${{ runner.temp }}/art/IcsDesk-Windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: ${{ runner.temp }}/art/IcsDesk-unpacked
+      - name: Run acceptance tests
+        shell: powershell
+        run: ./test/run-tests.ps1
+      - name: Upload test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-artifacts
+          path: test-artifacts

@@ -94,31 +94,6 @@ jobs:
       - name: List build output
         shell: powershell
         run: Get-ChildItem -Recurse app/dist -Include *.exe | ForEach-Object { "$($_.FullName) $([math]::Round($_.Length/1MB,1)) MB" }
-      - name: Name the release assets
-        shell: powershell
-        run: |
-          New-Item -ItemType Directory -Force -Path out | Out-Null
-          foreach ($e in Get-ChildItem app/dist -Filter *.exe) {
-            if ($e.Name -match 'Setup') { Copy-Item -LiteralPath $e.FullName -Destination 'out/IcsDesk-2.0.0-setup.exe' -Force }
-            else { Copy-Item -LiteralPath $e.FullName -Destination 'out/IcsDesk-2.0.0-portable.exe' -Force }
-          }
-          Get-ChildItem out | ForEach-Object { "$($_.Name) $($_.Length) bytes" }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IcsDesk-Windows
-          path: app/dist/*.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IcsDesk-unpacked
-          path: app/dist/win-unpacked/**
-      - name: Publish release v2.0.0
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: powershell
-        run: |
-          gh release create v2.0.0 --title "Ics Desk 2.0.0" --notes "Windows build of Ics Desk 2.0.0, produced by this workflow from commit ${{ github.sha }}." out/IcsDesk-2.0.0-portable.exe out/IcsDesk-2.0.0-setup.exe
-          gh release view v2.0.0 --json tagName,name,assets
-
   # Runs the built app on a real Windows machine and reports what happens.
   test-windows:
     needs: build

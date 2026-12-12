@@ -94,6 +94,18 @@ jobs:
       - name: List build output
         shell: powershell
         run: Get-ChildItem -Recurse app/dist -Include *.exe | ForEach-Object { "$($_.FullName) $([math]::Round($_.Length/1MB,1)) MB" }
+      # The acceptance test job runs the packaged app, so the build has to hand
+      # it over. These two names are the ones test-windows downloads.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: app/dist/win-unpacked/**
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IcsDesk-Windows
+          path: app/dist/*.exe
+          if-no-files-found: error
   # Runs the built app on a real Windows machine and reports what happens.
   test-windows:
     needs: build

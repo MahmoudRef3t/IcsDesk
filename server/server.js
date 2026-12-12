@@ -42,6 +42,22 @@ const pairs = new Map();    // id -> peer id (active sessions)
 const pending = new Map();  // "target>requester" -> timestamp
 app.get('/health', (_q, r) => r.json({ ok: true, online: online.size, devices: Object.keys(db.devices).length }));
 
+// ICE servers for the app: STUN is public, TURN credentials come from the host's
+// environment (TURN_URLS, TURN_USERNAME, TURN_CREDENTIAL) so they are never in
+// the repository. Without them the app still works wherever a direct connection
+// is possible.
+app.get('/ice', (_q, r) => {
+  const urls = String(process.env.TURN_URLS || '').split(',').map(v => v.trim()).filter(Boolean);
+  const username = process.env.TURN_USERNAME || '';
+  const credential = process.env.TURN_CREDENTIAL || '';
+  const out = [{ urls: 'stun:stun.relay.metered.ca:80' }];
+  if (urls.length && username && credential) {
+    for (const u of urls) out.push({ urls: u, username, credential });
+  }
+  r.set('Cache-Control', 'no-store');
+  r.json(out);
+});
+
 // ---- small in-memory rate limiters
 const buckets = new Map();
 function hit(key, max, windowMs) {

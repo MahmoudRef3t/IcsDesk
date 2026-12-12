@@ -1,0 +1,68 @@
+name: Final build (no release)
+
+# Builds the current main into the Windows installer and the portable exe,
+# proves what is inside the packaged app, and prints the facts a person needs to
+# identify the build: exact file names, byte sizes, sha256 and version.
+# It deliberately does NOT publish a release or a tag.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Restore the app icon from base64
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path app/build | Out-Null
+          if (-not (Test-Path app/build/icon.b64)) { throw 'app/build/icon.b64 is missing' }
+          $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+          [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
+      - name: Install app deps
+        working-directory: app
+        run: npm install
+      - name: Build installer and portable exe
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+      - name: What is inside the packaged app
+        shell: powershell
+        run: |
+          $asar = 'app/dist/win-unpacked/resources/app.asar'
+          if (-not (Test-Path $asar)) { throw 'app.asar is missing' }
+          $bytes = [IO.File]::ReadAllBytes($asar)
+          $text = [Text.Encoding]::UTF8.GetString($bytes)
+          foreach ($needle in @('approval-request','answerApproval','setCodecPreferences','aboutBox','contentHint','icsdesk-signal.onrender.com')) {
+            $found = $text.Contains($needle)
+            "inside-asar $needle : $found"
+            if (-not $found) { throw "packaged app is missing $needle" }
+          }
+          $exe = Get-ChildItem 'app/dist/win-unpacked' -Filter 'Ics Desk.exe' | Select-Object -First 1
+          $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
+          "exe icon: $($ico.Width)x$($ico.Height)"
+      - name: The facts about this build
+        shell: powershell
+        run: |
+          $ver = (Get-Content -Raw app/package.json | ConvertFrom-Json).version
+          "VERSION: $ver"
+          "COMMIT: $env:GITHUB_SHA"
+          Get-ChildItem app/dist -Include *.exe -Recurse | ForEach-Object {
+            $h = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower()
+            "ASSET: $($_.Name) | $($_.Length) bytes | $([math]::Round($_.Length/1MB,1)) MB | sha256 $h"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IcsDesk-final-windows
+          path: |
+            app/dist/*.exe
+          if-no-files-found: error

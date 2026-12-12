@@ -325,7 +325,7 @@ async function startHost() {
     catch { stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: false }); }
     S.stream = stream;
     S.screenTrack = stream.getVideoTracks()[0];
-    S.screenTrack.contentHint = 'detail';
+    S.screenTrack.contentHint = 'motion';
     S.screenTrack.onended = () => endSession(true);
     S.sysTrack = stream.getAudioTracks()[0] || null;
     S.sysOn = true; updateAudioUI();

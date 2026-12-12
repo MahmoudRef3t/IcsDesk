@@ -190,6 +190,35 @@ async function main() {
         return;
       }
 
+      // Take the picture while the session is certainly alive: right after it
+      // connects, before the sampling window. Nothing here depends on the
+      // window compositor, so it cannot come back empty like a window capture.
+      const earlyPath = rest[3] || '';
+      if (earlyPath) {
+        try {
+          const dataUrl = await evaluate(call, `(() => {
+            const v = document.querySelector('#screen');
+            if (!v || !v.videoWidth) return '';
+            const c = document.createElement('canvas');
+            c.width = v.videoWidth; c.height = v.videoHeight;
+            c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+            return c.toDataURL('image/png');
+          })()`);
+          const b = String(dataUrl || '').split(',')[1] || '';
+          if (b) {
+            require('fs').writeFileSync(earlyPath, Buffer.from(b, 'base64'));
+            for (let i = 0; i < b.length; i += 3000) {
+              process.stdout.write('SHOTCHUNK:' + b.slice(i, i + 3000) + '\n');
+            }
+            console.log(JSON.stringify({ earlyFrame: true, bytes: Buffer.from(b, 'base64').length, file: earlyPath }));
+          } else {
+            console.log(JSON.stringify({ earlyFrame: false, reason: 'video element had no frame yet' }));
+          }
+        } catch (e) {
+          console.log(JSON.stringify({ earlyFrame: false, reason: String(e && e.message || e) }));
+        }
+      }
+
       // let the pipeline settle before measuring
       await sleep(3000);
       const samples = [];
@@ -244,6 +273,27 @@ async function main() {
       const sel = String(rest[0] || '');
       const r = await evaluate(call, '(() => { const el = document.querySelector(' + JSON.stringify(sel) + '); if (!el) return "missing"; el.click(); return "clicked"; })()');
       console.log(JSON.stringify({ selector: sel, result: r, state: await evaluate(call, EXPR_STATE) }));
+      return;
+    }
+
+    if (cmd === 'frame') {
+      // The remote screen as the controller actually sees it: draw the <video>
+      // element into a canvas and hand back the pixels. Independent of window
+      // compositing, so it cannot come back empty the way a window capture can.
+      const dataUrl = await evaluate(call, `(() => {
+        const v = document.querySelector('#screen');
+        if (!v || !v.videoWidth) return '';
+        const c = document.createElement('canvas');
+        c.width = v.videoWidth; c.height = v.videoHeight;
+        c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+        return c.toDataURL('image/png');
+      })()`);
+      const b64 = String(dataUrl || '').split(',')[1] || '';
+      if (b64 && rest[0]) { try { require('fs').writeFileSync(rest[0], Buffer.from(b64, 'base64')); } catch (e) {} }
+      for (let i = 0; i < b64.length; i += 3000) {
+        process.stdout.write('SHOTCHUNK:' + b64.slice(i, i + 3000) + '\n');
+      }
+      console.log(JSON.stringify({ frame: true, bytes: b64 ? Buffer.from(b64, 'base64').length : 0, file: rest[0] || null }));
       return;
     }
 

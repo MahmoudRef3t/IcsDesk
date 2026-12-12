@@ -47,8 +47,13 @@ function RunNode([string[]]$a) {
 }
 function Measure-Cmd([string[]]$a) {
   $raw = RunNode $a
-  Log ("measure " + ($a -join ' ') + " -> " + ($raw -replace "\s+", ' '))
-  try { return ($raw | ConvertFrom-Json) } catch { return [pscustomobject]@{ error = $raw } }
+  # Pictures travel as SHOTCHUNK lines: print them for the log and keep them out
+  # of the JSON parse, or every measurement would come back as a parse error.
+  foreach ($line in ($raw -split "`n")) { if ($line -match '^SHOTCHUNK:') { Write-Host $line } }
+  $jsonOnly = @(($raw -split "`n") | Where-Object { $_ -and $_ -notmatch '^SHOTCHUNK:' })
+  $last = $jsonOnly | Select-Object -Last 1
+  Log ("measure " + ($a -join ' ') + " -> " + (($last -replace "\s+", ' ')))
+  try { return ($last | ConvertFrom-Json) } catch { return [pscustomobject]@{ error = $raw } }
 }
 function CpuSeconds {
   $s = (Get-Process -Name 'Ics Desk' -ErrorAction SilentlyContinue | Measure-Object -Property CPU -Sum).Sum
@@ -163,7 +168,9 @@ try {
   }
   $cpu0 = CpuSeconds
   $t0 = Get-Date
-  $m = Measure-Cmd @("$port", 'sample', '120', "$duration", '2000')
+  $earlyShot = Join-Path $PWD ("test-artifacts\session-early-" + $role + ".png")
+  New-Item -ItemType Directory -Force -Path (Split-Path $earlyShot) | Out-Null
+  $m = Measure-Cmd @("$port", 'sample', '120', "$duration", '2000', $earlyShot)
   $elapsed = ((Get-Date) - $t0).TotalSeconds
   $cpu1 = CpuSeconds
   $result.cpuSeconds = [math]::Round(($cpu1 - $cpu0), 2)
@@ -171,25 +178,6 @@ try {
   $result.cpuPercentOfOneCore = if ($elapsed -gt 0) { [math]::Round((($cpu1 - $cpu0) / $elapsed) * 100, 1) } else { $null }
   $result.measurement = $m
   $result.live = ($m.summary.connected -eq $true)
-
-  # ---- 7. a real picture of the session, carried in the log
-  if ($m.summary.connected -eq $true) {
-    $shotFile = Join-Path $PWD ("test-artifacts\\session-" + $role + ".png")
-    New-Item -ItemType Directory -Force -Path (Split-Path $shotFile) | Out-Null
-    $shotRaw = RunNode @("$port", 'shot', $shotFile)
-    $result.shotRaw = ($shotRaw -split "`n" | Where-Object { $_ -match '"shot"' } | Select-Object -First 1)
-    Log ("shot result: " + $result.shotRaw)
-    if (Test-Path $shotFile) {
-      $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($shotFile))
-      $result.shotBytes = (Get-Item $shotFile).Length
-      for ($i = 0; $i -lt $b64.Length; $i += 3000) {
-        $len = [Math]::Min(3000, $b64.Length - $i)
-        Write-Host ("SHOTCHUNK:" + $b64.Substring($i, $len))
-      }
-    } else {
-      Log 'no screenshot file was written'
-    }
-  }
 
   $result.finalState = (Measure-Cmd @("$port", 'state'))
   $result.finishedAt = (Get-Date).ToString('o')

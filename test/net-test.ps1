@@ -138,7 +138,9 @@ try {
     $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
     $dlg = $null
     $seen = @()
-    $deadline = (Get-Date).AddSeconds(150)
+    # Only a short UI Automation attempt: the controller gives up after 120s, so
+    # waiting 150s here guarantees the controller has already failed.
+    $deadline = (Get-Date).AddSeconds(12)
     $shotAt = 0
     while ((Get-Date) -lt $deadline -and -not $dlg) {
       $appPids = @(Get-Process -Name 'Ics Desk' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)

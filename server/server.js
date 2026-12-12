@@ -67,6 +67,34 @@ function hit(key, max, windowMs) {
   return list.length > max;
 }
 
+const HELLO_PER_ID = +(process.env.HELLO_PER_ID || 30);     // successful registrations per device in the window
+const HELLO_PER_IP = +(process.env.HELLO_PER_IP || 240);    // backstop for one address in the window
+const NEW_PER_IP = +(process.env.NEW_PER_IP || 60);         // brand new devices per address per hour
+const HELLO_WINDOW = +(process.env.HELLO_WINDOW_MS || 600000);
+
+/* Peek without recording, then record only what was allowed. A refused device must not
+   feed its own counter, or a phone that keeps retrying stays locked out for good. */
+function over(key, max, windowMs) {
+  const now = Date.now();
+  const list = (buckets.get(key) || []).filter(t => now - t < windowMs);
+  if (list.length) buckets.set(key, list); else buckets.delete(key);
+  return list.length >= max;
+}
+function record(key) {
+  const now = Date.now();
+  const list = buckets.get(key) || [];
+  list.push(now);
+  buckets.set(key, list);
+}
+
+/* Say why, then close, then make sure the socket really goes away: a close frame can be
+   swallowed on the way out, and then the client just sees silence. */
+function refuse(ws, message) {
+  try { ws.send(JSON.stringify({ type: 'error', message, code: 4004 })); } catch (e) { }
+  try { ws.close(4004, 'too-many'); } catch (e) { }
+  setTimeout(() => { try { ws.terminate(); } catch (e) { } }, 1000);
+}
+
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 128 * 1024 });
 
@@ -97,11 +125,17 @@ wss.on('connection', (ws, req) => {
       if (m.type !== 'hello') return;
       const did = String(m.id || ''), secret = String(m.secret || '');
       if (!/^\d{9}$/.test(did) || did[0] === '0' || !/^[0-9a-f]{64}$/.test(secret)) return ws.close(4003);
-      if (hit('hello:' + ip, 60, 600000)) return ws.close(4004);
+      /* Rate limit the registration by device ID, not by network: one phone retrying
+         must never lock out every device behind the same address (mobile carriers put
+         thousands of phones behind one). A loose per-address cap stays as a backstop
+         against someone cycling through IDs. */
+      if (over('hello:id:' + did, HELLO_PER_ID, HELLO_WINDOW)) return refuse(ws, 'طلبات كثيرة، انتظر دقيقة');
+      if (hit('hello:ip:' + ip, HELLO_PER_IP, HELLO_WINDOW)) return refuse(ws, 'طلبات كثيرة، انتظر دقيقة');
+      record('hello:id:' + did);
       const h = sha(secret);
       const rec = db.devices[did];
       if (!rec) {
-        if (hit('new:' + ip, 30, 3600000)) return ws.close(4004);
+        if (hit('new:ip:' + ip, NEW_PER_IP, 3600000)) return refuse(ws, 'طلبات كثيرة، انتظر دقيقة');
         db.devices[did] = { h, created: Date.now(), seen: Date.now() };
       } else {
         const a = Buffer.from(rec.h), b = Buffer.from(h);

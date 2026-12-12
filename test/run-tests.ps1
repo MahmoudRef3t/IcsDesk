@@ -143,8 +143,8 @@ Log ("server health: " + ($health | ConvertTo-Json -Compress))
 
 # ---------------------------------------------------------------- locate build
 $exeAll = @(Get-ChildItem -Path $env:RUNNER_TEMP -Recurse -Filter 'Ics Desk*.exe' -ErrorAction SilentlyContinue)
-$unpacked = $exeAll | Where-Object { $_.FullName -match 'win-unpacked' } | Select-Object -First 1
-$portable = $exeAll | Where-Object { $_.FullName -notmatch 'win-unpacked' -and $_.Name -notmatch 'Setup' } | Select-Object -First 1
+$unpacked = $exeAll | Where-Object { $_.Name -eq 'Ics Desk.exe' } | Select-Object -First 1
+$portable = $exeAll | Where-Object { $_.Name -match '^Ics Desk [0-9]' } | Select-Object -First 1
 $setup    = $exeAll | Where-Object { $_.Name -match 'Setup' } | Select-Object -First 1
 $report['build'] = [ordered]@{
   unpacked = if ($unpacked) { $unpacked.FullName } else { $null }
@@ -241,7 +241,13 @@ try {
   $p3['hostState'] = (Eval $hostPort 'state' $null).value
   Shot $hostPort '03-host-main'
 
-  $ctlP = Start-App $exe 'controller' $ctlPort $ctlAppData
+  # A second instance needs its own app copy and profile: the app takes a
+  # single-instance lock at startup and quits if another copy holds it.
+  $ctlDir = Join-Path $env:RUNNER_TEMP 'ics-copy'
+  if (-not (Test-Path $ctlDir)) { Copy-Item -Recurse -Force (Split-Path $exe) $ctlDir }
+  $ctlExe = Join-Path $ctlDir (Split-Path $exe -Leaf)
+  $p3['controllerExe'] = $ctlExe
+  $ctlP = Start-App $ctlExe 'controller' $ctlPort $ctlAppData
   if (-not (Wait-Port $ctlPort 90)) { throw 'controller instance never exposed devtools' }
   Start-Watch $ctlPort 'controller'
   Eval $ctlPort 'log-install' $null | Out-Null
@@ -462,20 +468,14 @@ foreach ($k in @($procs.Keys)) {
   try { if ($procs[$k] -and -not $procs[$k].HasExited) { Stop-Process -Id $procs[$k].Id -Force -ErrorAction SilentlyContinue } } catch {}
 }
 Start-Sleep -Seconds 2
-# copy chrome logs and the app store file
-$bases = @("$env:APPDATA", (Join-Path $env:RUNNER_TEMP 'ics-appdata-controller'))
-$n = 0
-foreach ($base in $bases) {
+# chrome logs and the app's own store file
+foreach ($base in @($env:APPDATA, (Join-Path $env:RUNNER_TEMP 'ics-appdata-controller'))) {
   if (-not (Test-Path $base)) { continue }
-  $hits = Get-ChildItem -Path $base -Recurse -Filter 'chrome_debug.log' -ErrorAction SilentlyContinue
-  foreach ($h in $hits) {
-    $n = $n + 1
-    Copy-Item -LiteralPath $h.FullName -Destination (Join-Path $logs ('chrome_debug_' + $n + '.log')) -Force -ErrorAction SilentlyContinue
+  Get-ChildItem -Path $base -Recurse -Filter 'chrome_debug.log' -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $logs ("chrome_debug-" + ($_.Directory.Parent.Name -replace '[^\w-]', '_') + '.log')) -Force -ErrorAction SilentlyContinue
   }
-  $hits2 = Get-ChildItem -Path $base -Recurse -Filter 'ics-desk.json' -ErrorAction SilentlyContinue
-  foreach ($h in $hits2) {
-    $n = $n + 1
-    Copy-Item -LiteralPath $h.FullName -Destination (Join-Path $logs ('store_' + $n + '.json')) -Force -ErrorAction SilentlyContinue
+  Get-ChildItem -Path $base -Recurse -Filter 'ics-desk.json' -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $logs ("store-" + ($_.Directory.Parent.Name -replace '[^\w-]', '_') + '.json")) -Force -ErrorAction SilentlyContinue
   }
 }
 Get-ChildItem -Path $logs -ErrorAction SilentlyContinue | ForEach-Object { Log ("log file: " + $_.Name + " " + $_.Length + " bytes") }
@@ -515,3 +515,14 @@ $md += ((Get-ChildItem $shots -ErrorAction SilentlyContinue | ForEach-Object { $
 $md += '```'
 Set-Content -LiteralPath (Join-Path $art 'report.md') -Value ($md -join "`n") -Encoding UTF8
 Log 'report written'
+
+# print the small text evidence into the job log
+foreach ($f in @('report.md','logs/server-data.json','logs/store_1.json','logs/controller.err.log','logs/host.err.log','logs/packaged.err.log','logs/packaged-restart.err.log','logs/server.out.log')) {
+  $fp = Join-Path $art $f
+  if (Test-Path $fp) {
+    Log ("===== BEGIN " + $f)
+    Get-Content -LiteralPath $fp -TotalCount 120 | ForEach-Object { Write-Host $_ }
+    Log ("===== END " + $f)
+  }
+}
+Log 'done'

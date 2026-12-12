@@ -49,6 +49,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      - name: Restore the app icon from base64
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path app/build | Out-Null
+          if (-not (Test-Path app/build/icon.b64)) { throw 'app/build/icon.b64 is missing' }
+          $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+          [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
+          if (Test-Path app/build/icon.ico.b64) {
+            $ico = (Get-Content -Raw app/build/icon.ico.b64) -replace '\s',''
+            [IO.File]::WriteAllBytes("$PWD/app/build/icon.ico", [Convert]::FromBase64String($ico))
+          }
+          Add-Type -AssemblyName System.Drawing
+          $img = [System.Drawing.Image]::FromFile("$PWD/app/build/icon.png")
+          "icon.png $($img.Width)x$($img.Height) $((Get-Item app/build/icon.png).Length) bytes"
+          if ($img.Width -lt 256) { throw 'icon.png must be at least 256x256' }
+          $img.Dispose()
       - name: Install
         working-directory: app
         run: npm install
@@ -57,6 +73,21 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: npm run dist
+      - name: Prove the exe carries the icon
+        shell: powershell
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $exe = Get-ChildItem app/dist/win-unpacked -Filter 'Ics Desk.exe' -ErrorAction Stop | Select-Object -First 1
+          $ico = [System.Drawing.Icon]::ExtractAssociatedIcon($exe.FullName)
+          $bmp = $ico.ToBitmap()
+          New-Item -ItemType Directory -Force -Path icon-check | Out-Null
+          $bmp.Save("$PWD/icon-check/exe-icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          "extracted $($bmp.Width)x$($bmp.Height) from $($exe.Name)"
+          $bmp.Dispose(); $ico.Dispose()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: icon-check
+          path: icon-check
       - name: List build output
         shell: powershell
         run: Get-ChildItem -Recurse app/dist -Include *.exe | ForEach-Object { "$($_.FullName) $([math]::Round($_.Length/1MB,1)) MB" }
@@ -115,27 +146,3 @@ jobs:
         with:
           name: test-artifacts
           path: test-artifacts
-      # Copies the screenshots and logs to the evidence branch through the API,
-      # so they can be read without downloading the artifact zip.
-      - name: Publish evidence to a branch
-        if: always()
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -x
-          ls test-artifacts/shots || true
-          SHA=$(git rev-parse HEAD)
-          gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref=refs/heads/evidence -f sha=$SHA || echo "branch already exists"
-          for f in test-artifacts/shots/*.png test-artifacts/logs/*.log test-artifacts/logs/*.jsonl test-artifacts/report.md test-artifacts/report.json; do
-            if [ -f "$f" ]; then
-              dir=$(basename "$(dirname "$f")")
-              name="evidence/$dir/$(basename "$f")"
-              content=$(base64 -w0 "$f")
-              if gh api -X PUT "repos/$GITHUB_REPOSITORY/contents/$name" -f message="test evidence" -f content="$content" -f branch=evidence > /dev/null 2>&1; then
-                echo "uploaded $name"
-              else
-                echo "FAILED $name"
-              fi
-            fi
-          done

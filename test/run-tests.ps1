@@ -1,0 +1,511 @@
+# Ics Desk - Windows acceptance test run (GitHub Actions windows-latest)
+# Drives two real instances of the built app, captures screenshots and logs,
+# and writes test-artifacts/report.json + report.md.
+$ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
+
+$root  = (Get-Location).Path
+$art   = Join-Path $root 'test-artifacts'
+$shots = Join-Path $art 'shots'
+$logs  = Join-Path $art 'logs'
+New-Item -ItemType Directory -Force -Path $shots, $logs | Out-Null
+$node  = (Get-Command node).Source
+$cdpJs = Join-Path $root 'test\cdp.js'
+$harnessLog = Join-Path $logs 'harness.log'
+
+$report = [ordered]@{}
+$procs  = @{}
+$watchers = @()
+
+function Log([string]$m) {
+  $s = "[{0}] {1}" -f (Get-Date).ToString('HH:mm:ss'), $m
+  Write-Host $s
+  Add-Content -LiteralPath $harnessLog -Value $s
+}
+function Clip([string]$s, [int]$n) { if ($null -eq $s) { return '' }; if ($s.Length -le $n) { return $s }; return $s.Substring(0, $n) }
+function Node([string[]]$a) {
+  $o = & $node $cdpJs @a 2>&1
+  return (($o | ForEach-Object { "$_" }) -join "`n")
+}
+function Eval([int]$port, [string]$snip, $arg) {
+  $a = @('eval', "$port", $snip)
+  if ($null -ne $arg) { $a += [string]$arg }
+  $raw = Node $a
+  Log ("eval[$port] $snip -> " + (Clip ($raw -replace "\s+", ' ') 600))
+  try { return ($raw | ConvertFrom-Json) } catch { return [pscustomobject]@{ ok = $false; error = $raw } }
+}
+function Shot([int]$port, [string]$name) {
+  $p = Join-Path $shots ($name + '.png')
+  $raw = Node @('shot', "$port", "$p")
+  Log "shot $name -> $raw"
+}
+function DesktopShot([string]$name) {
+  $p = Join-Path $shots ($name + '.png')
+  try {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+    $bmp.Save($p, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+    Log "desktop shot $name ($($b.Width)x$($b.Height))"
+  } catch { Log "desktop shot $name FAILED: $_" }
+}
+function Wait-Port([int]$port, [int]$secs) {
+  $raw = Node @('wait', "$port", "$secs")
+  Log "wait $port -> $raw"
+  return ($raw -match '"ok":true')
+}
+function Start-App([string]$exe, [string]$tag, [int]$port, [string]$appDataDir) {
+  $out = Join-Path $logs "$tag.out.log"
+  $err = Join-Path $logs "$tag.err.log"
+  $oldAppData = $env:APPDATA
+  if ($appDataDir) {
+    New-Item -ItemType Directory -Force -Path $appDataDir | Out-Null
+    $env:APPDATA = $appDataDir
+  }
+  $argList = @("--remote-debugging-port=$port", '--enable-logging', '--v=0')
+  Log "start $tag : $exe $($argList -join ' ') (APPDATA=$env:APPDATA)"
+  $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+  $env:APPDATA = $oldAppData
+  $procs[$tag] = $p
+  return $p
+}
+function Kill-App {
+  Get-Process -Name 'Ics Desk' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 3
+}
+function Start-Watch([int]$port, [string]$tag) {
+  $out = Join-Path $logs "$tag.console.jsonl"
+  $p = Start-Process -FilePath $node -ArgumentList @($cdpJs, 'watch', "$port", "$out") -PassThru -WindowStyle Hidden
+  $watchers += $p
+  return $p
+}
+
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+public class WinCap {
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+  public struct RECT { public int Left, Top, Right, Bottom; }
+  public static bool Save(IntPtr h, string path) {
+    RECT r;
+    if (!GetWindowRect(h, out r)) return false;
+    int w = r.Right - r.Left, ht = r.Bottom - r.Top;
+    if (w <= 0 || ht <= 0) return false;
+    using (var bmp = new Bitmap(w, ht))
+    using (var g = Graphics.FromImage(bmp)) {
+      IntPtr hdc = g.GetHdc();
+      bool ok = PrintWindow(h, hdc, 2);
+      g.ReleaseHdc(hdc);
+      bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+      return ok;
+    }
+  }
+}
+'@
+
+# ---------------------------------------------------------------- 0. environment
+Log '=== stage 0: environment probe ==='
+$env0 = [ordered]@{}
+try {
+  $env0.screens = @([System.Windows.Forms.Screen]::AllScreens | ForEach-Object { "$($_.DeviceName) $($_.Bounds.Width)x$($_.Bounds.Height) primary=$($_.Primary)" })
+} catch { $env0.screens = @("error: $_") }
+$env0.sessionId = (Get-Process -Id $PID).SessionId
+$env0.userInteractive = [Environment]::UserInteractive
+$env0.user = "$env:USERNAME"
+$env0.computer = "$env:COMPUTERNAME"
+try { $env0.os = (Get-CimInstance Win32_OperatingSystem).Caption + ' ' + (Get-CimInstance Win32_OperatingSystem).Version } catch {}
+$env0.cursor = "$([System.Windows.Forms.Cursor]::Position.X),$([System.Windows.Forms.Cursor]::Position.Y)"
+$report['environment'] = $env0
+Log ($env0 | ConvertTo-Json -Compress)
+DesktopShot '00-desktop-probe'
+
+# ---------------------------------------------------------------- 1. server
+Log '=== stage 1: start signaling server ==='
+$serverOut = Join-Path $logs 'server.out.log'
+$serverErr = Join-Path $logs 'server.err.log'
+$procs['server'] = Start-Process -FilePath $node -ArgumentList @('server/server.js') -WorkingDirectory $root -PassThru -RedirectStandardOutput $serverOut -RedirectStandardError $serverErr
+$health = $null
+for ($i = 0; $i -lt 30; $i++) {
+  Start-Sleep -Milliseconds 700
+  try { $health = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 3; break } catch {}
+}
+$report['server'] = [ordered]@{ healthAtStart = $health; pid = $procs['server'].Id }
+Log ("server health: " + ($health | ConvertTo-Json -Compress))
+
+# ---------------------------------------------------------------- locate build
+$exeAll = @(Get-ChildItem -Path $env:RUNNER_TEMP -Recurse -Filter 'Ics Desk*.exe' -ErrorAction SilentlyContinue)
+$unpacked = $exeAll | Where-Object { $_.FullName -match 'win-unpacked' } | Select-Object -First 1
+$portable = $exeAll | Where-Object { $_.FullName -notmatch 'win-unpacked' -and $_.Name -notmatch 'Setup' } | Select-Object -First 1
+$setup    = $exeAll | Where-Object { $_.Name -match 'Setup' } | Select-Object -First 1
+$report['build'] = [ordered]@{
+  unpacked = if ($unpacked) { $unpacked.FullName } else { $null }
+  portable = if ($portable) { $portable.FullName } else { $null }
+  installer = if ($setup) { $setup.FullName } else { $null }
+  allExe = @($exeAll | ForEach-Object { "$($_.FullName) [$([math]::Round($_.Length/1MB,1)) MB]" })
+}
+Log ('build artifacts: ' + ($report['build'] | ConvertTo-Json -Compress))
+if (-not $unpacked) { Log 'FATAL: no win-unpacked exe found' }
+$exe = if ($unpacked) { $unpacked.FullName } else { $portable.FullName }
+
+# ---------------------------------------------------------------- 2. packaged exe, point 1 (launch + id)
+Log '=== stage 2: launch packaged app (point 1) ==='
+$point1 = [ordered]@{}
+try {
+  Kill-App
+  $launchExe = if ($portable) { $portable.FullName } else { $unpacked.FullName }
+  $point1['launchedExe'] = $launchExe
+  $p = Start-App $launchExe 'packaged' 9332 $null
+  $ok = Wait-Port 9332 90
+  if (-not $ok -and $portable) {
+    Start-Sleep -Seconds 2
+    $point1['portableProcessStarted'] = [bool](Get-Process -Name 'Ics Desk' -ErrorAction SilentlyContinue)
+    Log 'portable exe did not expose devtools; falling back to win-unpacked for the id test'
+    Kill-App
+    $launchExe = $unpacked.FullName
+    $point1['launchedExe'] = $launchExe + ' (fallback: portable artifact did not forward --remote-debugging-port)'
+    $p = Start-App $launchExe 'packaged' 9332 $null
+    $ok = Wait-Port 9332 90
+  }
+  $point1['windowOpen'] = $ok
+  if ($ok) {
+    Start-Watch 9332 'packaged'
+    Eval 9332 'log-install' $null | Out-Null
+    Start-Sleep -Seconds 2
+    $st = Eval 9332 'state' $null
+    $point1['firstState'] = $st.value
+    Shot 9332 '01-packaged-main'
+    $id1 = (Eval 9332 'id' $null).value
+    $point1['deviceIdFirstRun'] = $id1
+    Log "device id first run: $id1"
+    Start-Sleep -Seconds 1
+    # restart
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    Kill-App
+    $p2 = Start-App $launchExe 'packaged-restart' 9332 $null
+    $ok2 = Wait-Port 9332 90
+    $point1['restartWindowOpen'] = $ok2
+    if ($ok2) {
+      Start-Watch 9332 'packaged-restart'
+      Eval 9332 'log-install' $null | Out-Null
+      Start-Sleep -Seconds 2
+      $id2 = (Eval 9332 'id' $null).value
+      $point1['deviceIdAfterRestart'] = $id2
+      $point1['idStable'] = ($id1 -eq $id2)
+      Shot 9332 '02-packaged-main-after-restart'
+      $st2 = Eval 9332 'state' $null
+      $point1['secondState'] = $st2.value
+      # point 2 evidence while this instance is alive
+      $report['server']['healthAfterConnect'] = $null
+      try { $report['server']['healthAfterConnect'] = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 3 } catch {}
+      $dbFile = Join-Path $root 'server\data.json'
+      if (Test-Path $dbFile) {
+        Start-Sleep -Milliseconds 800
+        $dbTxt = Get-Content -LiteralPath $dbFile -Raw
+        Copy-Item $dbFile (Join-Path $logs 'server-data.json') -Force
+        $report['server']['dataJson'] = $dbTxt
+        $report['server']['recordsDevice'] = ($dbTxt -match [regex]::Escape([string]$id2))
+        $report['server']['recordedIds'] = @(([regex]::Matches($dbTxt, '"\d{9}"')) | ForEach-Object { $_.Value })
+      }
+      Log ("server health after connect: " + ($report['server']['healthAfterConnect'] | ConvertTo-Json -Compress))
+    }
+    Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+    Kill-App
+  }
+} catch { $point1['error'] = "$_" ; Log "stage2 error: $_" }
+$report['point1_launch_and_id'] = $point1
+
+# ---------------------------------------------------------------- 3. two instances, session
+Log '=== stage 3: two instances on the same machine ==='
+$p3 = [ordered]@{}
+$hostPort = 9341
+$ctlPort = 9342
+$ctlAppData = Join-Path $env:RUNNER_TEMP 'ics-appdata-controller'
+try {
+  Kill-App
+  $hostP = Start-App $exe 'host' $hostPort $null
+  if (-not (Wait-Port $hostPort 90)) { throw 'host instance never exposed devtools' }
+  Start-Watch $hostPort 'host'
+  Eval $hostPort 'log-install' $null | Out-Null
+  Start-Sleep -Seconds 2
+  $hostId = (Eval $hostPort 'id' $null).value
+  $p3['hostId'] = $hostId
+  $p3['hostState'] = (Eval $hostPort 'state' $null).value
+  Shot $hostPort '03-host-main'
+
+  $ctlP = Start-App $exe 'controller' $ctlPort $ctlAppData
+  if (-not (Wait-Port $ctlPort 90)) { throw 'controller instance never exposed devtools' }
+  Start-Watch $ctlPort 'controller'
+  Eval $ctlPort 'log-install' $null | Out-Null
+  Start-Sleep -Seconds 2
+  $ctlId = (Eval $ctlPort 'id' $null).value
+  $p3['controllerId'] = $ctlId
+  $p3['twoInstancesAlive'] = [bool](-not $hostP.HasExited -and -not $ctlP.HasExited)
+  $p3['hostExited'] = $hostP.HasExited
+  $p3['controllerExited'] = $ctlP.HasExited
+  Shot $ctlPort '04-controller-main'
+
+  if (-not $ctlId -or $ctlId -eq $hostId) { throw "controller has no separate device id (host=$hostId ctl=$ctlId)" }
+
+  # type the host id into the connect field
+  $plain = ($hostId -replace '\D', '')
+  Eval $ctlPort 'set-peer' $plain | Out-Null
+  Start-Sleep -Milliseconds 400
+  Shot $ctlPort '05-connect-id-typed'
+  $p3['peerInputAfterType'] = (Eval $ctlPort 'state' $null).value.peerInput
+  Eval $ctlPort 'click-sel' '#connect' | Out-Null
+  Start-Sleep -Milliseconds 900
+  Shot $ctlPort '06-connecting-overlay'
+  $p3['connectingState'] = (Eval $ctlPort 'state' $null).value
+
+  # wait for the native permission dialog on the host
+  Log 'waiting for the native permission dialog on the host...'
+  $dlg = $null
+  $deadline = (Get-Date).AddSeconds(40)
+  $rootEl = [System.Windows.Automation.AutomationElement]::RootElement
+  while ((Get-Date) -lt $deadline -and -not $dlg) {
+    $kids = $rootEl.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($k in $kids) {
+      try { $nm = $k.Current.Name; $cn = $k.Current.ClassName } catch { continue }
+      if ($cn -eq '#32770' -and $nm -like '*Ics*') { $dlg = $k; break }
+    }
+    if (-not $dlg) { Start-Sleep -Milliseconds 500 }
+  }
+  $p3['permissionDialogAppeared'] = [bool]$dlg
+  if ($dlg) {
+    $p3['dialogTitle'] = $dlg.Current.Name
+    Log ("dialog found: title='" + $dlg.Current.Name + "' class=" + $dlg.Current.ClassName + " hwnd=" + $dlg.Current.NativeWindowHandle)
+    [WinCap]::SetForegroundWindow([IntPtr]$dlg.Current.NativeWindowHandle) | Out-Null
+    Start-Sleep -Milliseconds 400
+    $dlgShot = Join-Path $shots '07-permission-dialog.png'
+    $saved = $false
+    try { $saved = [WinCap]::Save([IntPtr]$dlg.Current.NativeWindowHandle, $dlgShot) } catch { Log "PrintWindow failed: $_" }
+    $p3['dialogScreenshot'] = [bool](Test-Path $dlgShot)
+    Log "dialog PrintWindow ok=$saved file=$dlgShot"
+    DesktopShot '07b-desktop-with-permission-dialog'
+
+    $btnCond = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
+    $btns = $dlg.FindAll([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+    $names = @()
+    foreach ($b in $btns) { $names += $b.Current.Name }
+    $p3['dialogButtons'] = $names
+    Log ("dialog buttons (" + $names.Count + "): " + (($names | ForEach-Object { $_ }) -join ' | '))
+    $invoked = $false
+    # buttons are declared in order: full control, view only, reject
+    if ($btns.Count -ge 1) {
+      try {
+        $pat = $btns[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+        $pat.Invoke()
+        $invoked = $true
+        $p3['invokedButton'] = $btns[0].Current.Name
+      } catch { Log "invoke failed: $_" }
+    }
+    if (-not $invoked) {
+      Log 'falling back to keyboard on the dialog'
+      [System.Windows.Forms.SendKeys]::SendWait('{TAB}{ENTER}')
+      $p3['invokedButton'] = 'keyboard-fallback'
+    }
+    Log "invoked: $($p3['invokedButton'])"
+  } else {
+    Log 'no permission dialog appeared within 40s'
+    DesktopShot '07b-desktop-no-dialog'
+  }
+
+  # wait for the session to go live on the controller
+  Log 'waiting for the session to go live on the controller...'
+  $live = $null
+  $deadline = (Get-Date).AddSeconds(60)
+  while ((Get-Date) -lt $deadline) {
+    $s = Eval $ctlPort 'stats' $null
+    if ($s.ok -and $s.value -and $s.value.connectionState -eq 'connected') { $live = $s.value; break }
+    Start-Sleep -Seconds 2
+  }
+  $p3['controllerStatsFirstLive'] = $live
+  Start-Sleep -Seconds 4
+  $p3['controllerStatsAfter4s'] = (Eval $ctlPort 'stats' $null).value
+  $p3['controllerStateLive'] = (Eval $ctlPort 'state' $null).value
+  $p3['hostStateLive'] = (Eval $hostPort 'state' $null).value
+  Shot $ctlPort '08-controller-session'
+  Shot $hostPort '09-host-session-active'
+  DesktopShot '10-desktop-session'
+
+  # point 4a: quality indicator
+  Start-Sleep -Seconds 3
+  $p3['qualityIndicator'] = (Eval $ctlPort 'state' $null).value | Select-Object stats, qDot, timer, video
+  Shot $ctlPort '11-quality-indicator'
+
+  # point 4b: mouse injection
+  $p3['mouse'] = [ordered]@{}
+  try {
+    [System.Windows.Forms.Cursor]::Position = New-Object System.Drawing.Point(5, 5)
+    Start-Sleep -Milliseconds 300
+    $before = "$([System.Windows.Forms.Cursor]::Position.X),$([System.Windows.Forms.Cursor]::Position.Y)"
+    Eval $ctlPort 'focus-video' $null | Out-Null
+    $raw = Node @('mouse', "$ctlPort", '#screen', '0.25', '0.75')
+    Log "mouse dispatch -> $raw"
+    Start-Sleep -Milliseconds 1200
+    $after = "$([System.Windows.Forms.Cursor]::Position.X),$([System.Windows.Forms.Cursor]::Position.Y)"
+    $p3['mouse']['before'] = $before
+    $p3['mouse']['after'] = $after
+    $p3['mouse']['moved'] = ($before -ne $after)
+    # second move to a different spot
+    Node @('mouse', "$ctlPort", '#screen', '0.8', '0.2') | Out-Null
+    Start-Sleep -Milliseconds 1200
+    $p3['mouse']['after2'] = "$([System.Windows.Forms.Cursor]::Position.X),$([System.Windows.Forms.Cursor]::Position.Y)"
+  } catch { $p3['mouse']['error'] = "$_" }
+
+  # point 4c: keyboard injection
+  $p3['keyboard'] = [ordered]@{}
+  try {
+    Eval $hostPort 'keys-install' $null | Out-Null
+    $wshell = New-Object -ComObject WScript.Shell
+    $wshell.AppActivate($procs['host'].Id) | Out-Null
+    Start-Sleep -Milliseconds 800
+    Eval $ctlPort 'focus-video' $null | Out-Null
+    $raw = Node @('key', "$ctlPort", 'KeyA,KeyB,KeyC')
+    Log "key dispatch -> $raw"
+    Start-Sleep -Milliseconds 1500
+    $p3['keyboard']['hostKeys'] = (Eval $hostPort 'keys-get' $null).value
+    $p3['keyboard']['worked'] = (@($p3['keyboard']['hostKeys']).Count -ge 3)
+  } catch { $p3['keyboard']['error'] = "$_" }
+
+  # chat
+  $p3['chat'] = [ordered]@{}
+  try {
+    Eval $ctlPort 'panel-open' $null | Out-Null
+    Eval $ctlPort 'chat-send' 'hello from the controller' | Out-Null
+    Start-Sleep -Seconds 2
+    $p3['chat']['controller'] = (Eval $ctlPort 'state' $null).value.msgs
+    $p3['chat']['host'] = (Eval $hostPort 'state' $null).value.msgs
+    Shot $ctlPort '12-controller-chat-panel'
+  } catch { $p3['chat']['error'] = "$_" }
+
+  # file transfer
+  $p3['file'] = [ordered]@{}
+  try {
+    $sent = (Eval $ctlPort 'file-send' '83886080').value
+    $p3['file']['requestedBytes'] = $sent
+    Start-Sleep -Milliseconds 700
+    Shot $ctlPort '13-controller-file-transfer-progress'
+    $p3['file']['progressText'] = (Eval $ctlPort 'state' $null).value.xfers
+    $dl = Join-Path $env:USERPROFILE 'Downloads\IcsDesk'
+    $f = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline) {
+      if (Test-Path $dl) { $f = Get-ChildItem -LiteralPath $dl -Filter 'ics-test.bin' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+      if ($f -and $f.Length -ge 83886080) { break }
+      Start-Sleep -Seconds 2
+    }
+    if ($f) { $p3['file']['received'] = "$($f.FullName) $($f.Length) bytes" ; $p3['file']['sizeMatch'] = ($f.Length -eq 83886080) }
+    else { $p3['file']['received'] = $null; $p3['file']['sizeMatch'] = $false }
+    $p3['file']['controllerXfers'] = (Eval $ctlPort 'state' $null).value.xfers
+    $p3['file']['hostXfers'] = (Eval $hostPort 'state' $null).value.xfers
+    Shot $ctlPort '14-controller-file-transfer-done'
+  } catch { $p3['file']['error'] = "$_" }
+
+  # emergency shortcut
+  $p3['emergency'] = [ordered]@{}
+  try {
+    Log 'sending Ctrl+Shift+Q to the desktop'
+    $wshell = New-Object -ComObject WScript.Shell
+    $wshell.AppActivate($procs['host'].Id) | Out-Null
+    Start-Sleep -Milliseconds 600
+    [System.Windows.Forms.SendKeys]::SendWait('^+q')
+    Start-Sleep -Seconds 4
+    $p3['emergency']['controller'] = (Eval $ctlPort 'state' $null).value
+    $p3['emergency']['host'] = (Eval $hostPort 'state' $null).value
+    Shot $ctlPort '15-controller-after-emergency'
+    Shot $hostPort '16-host-after-emergency'
+    $p3['emergency']['ended'] = [bool]($p3['emergency']['controller'].sessionVisible -eq $false)
+  } catch { $p3['emergency']['error'] = "$_" }
+
+  # settings light / dark
+  $p3['settings'] = [ordered]@{}
+  try {
+    Eval $ctlPort 'settings-open' $null | Out-Null
+    Start-Sleep -Milliseconds 600
+    Shot $ctlPort '17-settings-light'
+    $p3['settings']['themeLight'] = (Eval $ctlPort 'theme' 'light').value
+    Start-Sleep -Milliseconds 500
+    Shot $ctlPort '18-settings-dark'
+    $p3['settings']['themeDark'] = (Eval $ctlPort 'theme' 'dark').value
+    Eval $ctlPort 'settings-close' $null | Out-Null
+    Start-Sleep -Milliseconds 400
+    Shot $ctlPort '19-home-dark'
+  } catch { $p3['settings']['error'] = "$_" }
+
+  # final logs
+  $p3['hostLog'] = (Eval $hostPort 'get-log' $null).value
+  $p3['controllerLog'] = (Eval $ctlPort 'get-log' $null).value
+  $p3['hostFinalState'] = (Eval $hostPort 'state' $null).value
+  $p3['controllerFinalState'] = (Eval $ctlPort 'state' $null).value
+  try { $report['server']['healthAtEnd'] = Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 3 } catch {}
+} catch {
+  $p3['error'] = "$_"
+  Log "stage3 error: $_"
+  DesktopShot '99-desktop-at-error'
+}
+$report['point3_session'] = $p3
+
+# ---------------------------------------------------------------- 4. teardown + logs
+Log '=== stage 4: collect logs and stop processes ==='
+foreach ($w in $watchers) { Stop-Process -Id $w.Id -Force -ErrorAction SilentlyContinue }
+foreach ($k in @($procs.Keys)) {
+  try { if ($procs[$k] -and -not $procs[$k].HasExited) { Stop-Process -Id $procs[$k].Id -Force -ErrorAction SilentlyContinue } } catch {}
+}
+Start-Sleep -Seconds 2
+# chrome logs and the app's own store file
+foreach ($base in @($env:APPDATA, (Join-Path $env:RUNNER_TEMP 'ics-appdata-controller'))) {
+  if (-not (Test-Path $base)) { continue }
+  Get-ChildItem -Path $base -Recurse -Filter 'chrome_debug.log' -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $logs ("chrome_debug-" + ($_.Directory.Parent.Name -replace '[^\w-]', '_') + '.log')) -Force -ErrorAction SilentlyContinue
+  }
+  Get-ChildItem -Path $base -Recurse -Filter 'ics-desk.json' -ErrorAction SilentlyContinue | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $logs ("store-" + ($_.Directory.Parent.Name -replace '[^\w-]', '_') + '.json")) -Force -ErrorAction SilentlyContinue
+  }
+}
+Get-ChildItem -Path $logs -ErrorAction SilentlyContinue | ForEach-Object { Log ("log file: " + $_.Name + " " + $_.Length + " bytes") }
+
+$report['finished'] = (Get-Date).ToString('o')
+$report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $art 'report.json') -Encoding UTF8
+
+# markdown summary
+$md = @()
+$md += '# Ics Desk - Windows run report'
+$md += ''
+$md += 'Run at ' + (Get-Date).ToString('o') + ' on ' + $env0.computer + ' (' + $env0.os + ')'
+$md += ''
+$md += '## Environment'
+$md += '```'
+$md += ($env0 | ConvertTo-Json -Compress)
+$md += '```'
+$md += ''
+$md += '## Build'
+$md += '```'
+$md += ($report['build'] | ConvertTo-Json -Compress)
+$md += '```'
+$md += ''
+$md += '## Point 1: launch + device ID'
+$md += '```'
+$md += ($report['point1_launch_and_id'] | ConvertTo-Json -Depth 6 -Compress)
+$md += '```'
+$md += ''
+$md += '## Point 2/3/4: server, session, streaming, input'
+$md += '```'
+$md += ($report['point3_session'] | ConvertTo-Json -Depth 8 -Compress)
+$md += '```'
+$md += ''
+$md += '## Screenshots'
+$md += '```'
+$md += ((Get-ChildItem $shots -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Length }) -join "`n")
+$md += '```'
+Set-Content -LiteralPath (Join-Path $art 'report.md') -Value ($md -join "`n") -Encoding UTF8
+Log 'report written'

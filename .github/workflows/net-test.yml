@@ -74,6 +74,7 @@ jobs:
           SERVER: ${{ env.SERVER_URL }}
           DURATION_SECS: ${{ inputs.duration }}
           LABEL: ${{ inputs.label }}
+          RUN_ID: ${{ github.run_id }}
         run: ./test/net-test.ps1
 
   controller:
@@ -99,4 +100,5 @@ jobs:
           SERVER: ${{ env.SERVER_URL }}
           DURATION_SECS: ${{ inputs.duration }}
           LABEL: ${{ inputs.label }}
+          RUN_ID: ${{ github.run_id }}
         run: ./test/net-test.ps1

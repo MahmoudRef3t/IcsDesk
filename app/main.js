@@ -87,19 +87,29 @@ function releaseAll() {
 }
 ipcMain.on('input-reset', releaseAll);
 
-// ---- incoming connection prompt ----
+// ---- incoming connection prompt: answered inside the app window ----
+// The prompt lives in the renderer (the approval overlay), not in an OS dialog,
+// so the person sees it in the same window and can answer it without hunting
+// for a system popup. Reject is the default: no answer in 60s = reject.
+const approvals = new Map();
+let approvalSeq = 0;
 ipcMain.handle('confirm-incoming', async (_e, { name, id }) => {
-  if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
-  const r = await dialog.showMessageBox(win, {
-    type: 'question',
-    buttons: ['تحكم كامل', 'مشاهدة فقط', 'رفض'],
-    defaultId: 2,
-    cancelId: 2,
-    title: 'Ics Desk - طلب اتصال',
-    message: `${name} (${id}) يريد الاتصال بجهازك`,
-    detail: 'وافق فقط إذا كنت تعرف هذا الشخص وتتوقع طلبه. يمكنك إنهاء الجلسة في أي لحظة.'
+  if (!win || win.isDestroyed()) return null;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  const rid = ++approvalSeq;
+  win.webContents.send('approval-request', { rid, name: String(name || ''), id: String(id || '') });
+  return await new Promise(resolve => {
+    const timer = setTimeout(() => { approvals.delete(rid); resolve(null); }, 60000);
+    approvals.set(rid, mode => { clearTimeout(timer); resolve(mode); });
   });
-  return ['control', 'view', null][r.response];
+});
+ipcMain.on('approval-answer', (_e, msg) => {
+  if (!msg) return;
+  const done = approvals.get(msg.rid);
+  if (!done) return;
+  approvals.delete(msg.rid);
+  done(msg.mode === 'control' || msg.mode === 'view' ? msg.mode : null);
 });
 
 // ---- received files ----

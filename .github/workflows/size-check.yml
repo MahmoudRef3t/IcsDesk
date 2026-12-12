@@ -1,0 +1,89 @@
+name: Size breakdown
+
+# Measures what the app actually weighs: the installed folder, the installer, and
+# what the bytes are made of. Then re-packs with maximum compression and English
+# only, to see exactly what those two levers save. Numbers only, nothing published.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Restore the app icon from base64
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path app/build | Out-Null
+          if (-not (Test-Path app/build/icon.b64)) { throw 'app/build/icon.b64 is missing' }
+          $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+          [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
+      - name: Install app deps
+        working-directory: app
+        run: npm install
+      - name: Build as shipped
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist
+      - name: Measure what was built
+        shell: powershell
+        run: |
+          function MB($n) { return [math]::Round($n/1MB, 1) }
+          $dir = 'app/dist/win-unpacked'
+          $total = (Get-ChildItem $dir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          "INSTALLED-TOTAL-MB: $(MB $total)  ($total bytes)"
+          "--- top level ---"
+          Get-ChildItem $dir | ForEach-Object {
+            if ($_.PSIsContainer) {
+              $s = (Get-ChildItem $_.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+              "DIR  $($_.Name) : $(MB $s) MB"
+            } else {
+              "FILE $($_.Name) : $(MB $_.Length) MB"
+            }
+          }
+          "--- resources ---"
+          Get-ChildItem (Join-Path $dir 'resources') -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.PSIsContainer) {
+              $s = (Get-ChildItem $_.FullName -Recurse -File | Measure-Object -Property Length -Sum).Sum
+              "RES-DIR  $($_.Name) : $(MB $s) MB"
+            } else {
+              "RES-FILE $($_.Name) : $(MB $_.Length) MB"
+            }
+          }
+          $loc = Join-Path $dir 'locales'
+          if (Test-Path $loc) {
+            $lf = Get-ChildItem $loc -File
+            "LOCALES: $($lf.Count) files, $(MB (($lf | Measure-Object -Property Length -Sum).Sum)) MB"
+          }
+          "--- 12 biggest files ---"
+          Get-ChildItem $dir -Recurse -File | Sort-Object Length -Descending | Select-Object -First 12 | ForEach-Object {
+            "BIG $($_.FullName.Substring($PWD.Path.Length + 1)) : $(MB $_.Length) MB"
+          }
+          "--- installers ---"
+          Get-ChildItem app/dist -File -Filter '*.exe' | ForEach-Object { "INSTALLER $($_.Name) : $(MB $_.Length) MB ($($_.Length) bytes)" }
+      - name: Re-pack leaner and measure the difference
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        shell: powershell
+        run: |
+          npx electron-builder --win --config.directories.output=dist2 --config.compression=maximum --config.electronLanguages=en-US
+          function MB($n) { return [math]::Round($n/1MB, 1) }
+          $dir = 'dist2/win-unpacked'
+          $total = (Get-ChildItem $dir -Recurse -File | Measure-Object -Property Length -Sum).Sum
+          "LEAN-INSTALLED-TOTAL-MB: $(MB $total)  ($total bytes)"
+          $loc = Join-Path $dir 'locales'
+          if (Test-Path $loc) {
+            $lf = Get-ChildItem $loc -File
+            "LEAN-LOCALES: $($lf.Count) files, $(MB (($lf | Measure-Object -Property Length -Sum).Sum)) MB"
+          }
+          Get-ChildItem dist2 -File -Filter '*.exe' | ForEach-Object { "LEAN-INSTALLER $($_.Name) : $(MB $_.Length) MB ($($_.Length) bytes)" }

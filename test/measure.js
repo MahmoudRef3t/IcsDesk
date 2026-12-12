@@ -233,6 +233,22 @@ async function main() {
       return;
     }
 
+
+    if (cmd === 'shot') {
+      // Capture the app window itself, so the log carries a real picture of the session.
+      await call('Page.enable', {});
+      const r = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+      const b64 = (r && r.data) || '';
+      if (rest[0]) { require('fs').writeFileSync(rest[0], Buffer.from(b64, 'base64')); }
+      // print in chunks so a single very long line cannot be mangled by the log
+      const chunk = 3000;
+      for (let i = 0; i < b64.length; i += chunk) {
+        process.stdout.write('SHOTCHUNK:' + b64.slice(i, i + chunk) + '\n');
+      }
+      console.log(JSON.stringify({ shot: true, bytes: Buffer.from(b64, 'base64').length, file: rest[0] || null }));
+      return;
+    }
+
     console.log(JSON.stringify({ error: 'unknown command ' + cmd }));
   } finally {
     try { ws.close(); } catch (e) {}

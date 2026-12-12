@@ -249,16 +249,26 @@ async function main() {
 
     if (cmd === 'shot') {
       // Capture the app window itself, so the log carries a real picture of the session.
-      await call('Page.enable', {});
-      const r = await call('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
-      const b64 = (r && r.data) || '';
-      if (rest[0]) { require('fs').writeFileSync(rest[0], Buffer.from(b64, 'base64')); }
-      // print in chunks so a single very long line cannot be mangled by the log
+      let b64 = '', err = null;
+      try {
+        await call('Page.enable', {});
+        try {
+          const r = await call('Page.captureScreenshot', { format: 'png', fromSurface: true });
+          b64 = (r && r.data) || '';
+        } catch (e1) {
+          err = 'png failed: ' + (e1 && e1.message);
+          const r2 = await call('Page.captureScreenshot', { format: 'jpeg', quality: 70 });
+          b64 = (r2 && r2.data) || '';
+        }
+      } catch (e) { err = String(e && e.message || e); }
+      if (b64 && rest[0]) {
+        try { require('fs').writeFileSync(rest[0], Buffer.from(b64, 'base64')); } catch (e) {}
+      }
       const chunk = 3000;
       for (let i = 0; i < b64.length; i += chunk) {
         process.stdout.write('SHOTCHUNK:' + b64.slice(i, i + chunk) + '\n');
       }
-      console.log(JSON.stringify({ shot: true, bytes: Buffer.from(b64, 'base64').length, file: rest[0] || null }));
+      console.log(JSON.stringify({ shot: true, b64length: b64.length, bytes: b64 ? Buffer.from(b64, 'base64').length : 0, file: rest[0] || null, error: err }));
       return;
     }
 

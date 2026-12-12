@@ -74,29 +74,14 @@ jobs:
           $ph = (Get-FileHash $p.FullName -Algorithm SHA256).Hash.ToLower()
           "ASSET: IcsDesk-$ver-setup.exe | $($s.Length) bytes | sha256 $sh"
           "ASSET: IcsDesk-$ver-portable.exe | $($p.Length) bytes | sha256 $ph"
-          $lines = @(
-            "## Ics Desk $ver",
-            "",
-            "تحكم في جهاز ويندوز من جهاز تاني على أي شبكة، زي AnyDesk، من غير حساب ولا تسجيل.",
-            "",
-            "### اللي في النسخة دي",
-            "- الاتصال بين جهازين على شبكتين مختلفتين عن طريق سيرفر جاهز، من غير ما تفتح بورت ولا تشتري سيرفر.",
-            "- شاشة الموافقة بقت جوه البرنامج: بتوريك اسم اللي بيتصل ومعرّف جهازه، والرفض هو الافتراضي، والطلب بيتقفل لوحده بعد 60 ثانية.",
-            "- السرعة: H.264 بدل VP8، نفس عدد الإطارات تقريباً بنص كمية البيانات، و VP8 لسه موجود كبديل.",
-            "- الإعدادات: عنوان السيرفر جاهز، وبيانات TURN بتوصل من السيرفر تلقائياً.",
-            "- أيقونة التطبيق جوه الملف التنفيذي.",
-            "",
-            "### الملفات",
-            ('- IcsDesk-{0}-setup.exe — مثبّت — {1} بايت — SHA-256: {2}' -f $ver, $s.Length, $sh),
-            ('- IcsDesk-{0}-portable.exe — محمول، من غير تثبيت — {1} بايت — SHA-256: {2}' -f $ver, $p.Length, $ph),
-            "",
-            "### ملاحظات",
-            "- ويندوز فقط.",
-            "- الجهازين محتاجين نت. لو الشبكة سمحت، الاتصال بيبقى مباشر بين الجهازين، وغير كده بيمر عبر TURN.",
-            "- مفيش حساب ولا تسجيل: كل جهاز بيعمل معرّف ثابت أول مرة ويفضل معاه.",
-            ""
-          )
-          $lines -join "`n" | Out-File -Encoding utf8 notes.md
+          # The notes live in the repo as UTF-8 so the Arabic survives; this
+          # script only substitutes ASCII values into them.
+          $notes = Get-Content -Raw 'RELEASE-NOTES.md' -Encoding UTF8
+          $notes = $notes.Replace('{{SETUP_SIZE}}', [string]$s.Length)
+          $notes = $notes.Replace('{{SETUP_SHA}}', $sh)
+          $notes = $notes.Replace('{{PORTABLE_SIZE}}', [string]$p.Length)
+          $notes = $notes.Replace('{{PORTABLE_SHA}}', $ph)
+          [IO.File]::WriteAllText("$PWD\notes.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
           gh release create $tag --title "Ics Desk $ver" --notes-file notes.md --latest "out/IcsDesk-$ver-setup.exe" "out/IcsDesk-$ver-portable.exe"
           gh release view $tag --json tagName,name,isLatest,assets
       - uses: actions/upload-artifact@v4

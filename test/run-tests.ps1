@@ -23,9 +23,31 @@ function Log([string]$m) {
   Add-Content -LiteralPath $harnessLog -Value $s
 }
 function Clip([string]$s, [int]$n) { if ($null -eq $s) { return '' }; if ($s.Length -le $n) { return $s }; return $s.Substring(0, $n) }
-function Node([string[]]$a) {
-  $o = & $node $cdpJs @a 2>&1
-  return (($o | ForEach-Object { "$_" }) -join "`n")
+function Node([string[]]$a, [int]$TimeoutSec = 30) {
+  # Every devtools call is bounded. One that stops answering used to hang the
+  # whole acceptance run until the job timeout, which is exactly how run #80
+  # died; now it is logged as a timeout and the run carries on to its verdict.
+  $tag = [guid]::NewGuid().ToString('N').Substring(0, 8)
+  $o = Join-Path $env:TEMP ("cdp-" + $tag + ".out")
+  $e = Join-Path $env:TEMP ("cdp-" + $tag + ".err")
+  $args2 = @($cdpJs) + $a
+  try {
+    $p = Start-Process -FilePath $node -ArgumentList $args2 -PassThru -NoNewWindow -RedirectStandardOutput $o -RedirectStandardError $e
+  } catch {
+    Log ("node " + ($a -join ' ') + " FAILED to start: " + $_)
+    return '{"ok":false,"error":"start-failed"}'
+  }
+  if (-not $p.WaitForExit($TimeoutSec * 1000)) {
+    try { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } catch {}
+    Log ("node " + ($a -join ' ') + " TIMED OUT after " + $TimeoutSec + "s")
+    Remove-Item $o, $e -ErrorAction SilentlyContinue
+    return '{"ok":false,"error":"timeout"}'
+  }
+  $out = @()
+  if (Test-Path $o) { $out += Get-Content -LiteralPath $o }
+  if (Test-Path $e) { $out += Get-Content -LiteralPath $e }
+  Remove-Item $o, $e -ErrorAction SilentlyContinue
+  return ($out -join "`n")
 }
 function Eval([int]$port, [string]$snip, $arg) {
   $a = @('eval', "$port", $snip)
@@ -65,7 +87,7 @@ function DesktopShot([string]$name) {
   } catch { Log "desktop shot $name FAILED: $_" }
 }
 function Wait-Port([int]$port, [int]$secs) {
-  $raw = Node @('wait', "$port", "$secs")
+  $raw = Node @('wait', "$port", "$secs") ($secs + 15)
   Log "wait $port -> $raw"
   return ($raw -match '"ok":true')
 }

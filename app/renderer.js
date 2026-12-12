@@ -457,6 +457,36 @@ function endSession(notify) {
 }
 $('#endBtn').onclick = $('#hostEnd').onclick = () => endSession(true);
 window.native.onEmergency(() => { if (S.role) { endSession(true); toast('تم إنهاء الجلسة بالاختصار'); } });
+// ---- incoming request: approve inside the app window ----
+let apRid = null, apTick = null, apLeft = 60;
+function apHide() { $('#approve').classList.add('hidden'); clearInterval(apTick); apTick = null; }
+function apAnswer(mode) {
+  if (apRid == null) return;
+  const rid = apRid; apRid = null;
+  apHide();
+  window.native.answerApproval(rid, mode);
+}
+function apShow(info) {
+  apRid = info.rid;
+  $('#apName').textContent = info.name || 'جهاز';
+  $('#apId').textContent = info.id || '';
+  apLeft = 60;
+  $('#apLeft').textContent = String(apLeft);
+  $('#approve').classList.remove('hidden');
+  try { $('#apReject').focus(); } catch (e) {}
+  clearInterval(apTick);
+  apTick = setInterval(() => {
+    apLeft -= 1;
+    if (apLeft <= 0) { apAnswer(null); return; }
+    $('#apLeft').textContent = String(apLeft);
+  }, 1000);
+}
+window.native.onApproval(apShow);
+$('#apControl').onclick = () => apAnswer('control');
+$('#apView').onclick = () => apAnswer('view');
+$('#apReject').onclick = () => apAnswer(null);
+document.addEventListener('keydown', e => { if (apRid != null && e.key === 'Escape') { e.preventDefault(); apAnswer(null); } });
+
 $('#btnPanel').onclick = () => { $('#panel').classList.toggle('closed'); $('#badge').classList.add('hidden'); pokeBar(); };
 $('#panelX').onclick = () => { $('#panel').classList.add('closed'); pokeBar(); };
 $('#btnFs').onclick = () => document.fullscreenElement ? document.exitFullscreen() : $('#session').requestFullscreen();

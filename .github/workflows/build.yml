@@ -129,6 +129,9 @@ jobs:
           path: ${{ runner.temp }}/art/IcsDesk-unpacked
       - name: Run acceptance tests
         shell: powershell
+        # The check takes about ten minutes. A stuck step should fail here, not
+        # hold a runner until the job timeout.
+        timeout-minutes: 20
         run: ./test/run-tests.ps1
       - name: Upload test artifacts
         if: always()

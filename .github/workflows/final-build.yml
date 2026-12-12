@@ -83,7 +83,7 @@ jobs:
           $notes = $notes.Replace('{{PORTABLE_SHA}}', $ph)
           [IO.File]::WriteAllText("$PWD\notes.md", $notes, (New-Object System.Text.UTF8Encoding($false)))
           gh release create $tag --title "Ics Desk $ver" --notes-file notes.md --latest "out/IcsDesk-$ver-setup.exe" "out/IcsDesk-$ver-portable.exe"
-          gh release view $tag --json tagName,name,isLatest,assets
+          gh release view $tag --json tagName,name,isPrerelease,isDraft,assets
       - uses: actions/upload-artifact@v4
         with:
           name: IcsDesk-final-windows

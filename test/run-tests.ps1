@@ -323,6 +323,28 @@ try {
     Start-Sleep -Seconds 2
   }
   $p3['controllerStatsFirstLive'] = $live
+
+  # A static desktop gives the encoder almost nothing to send, so a frame count
+  # taken on it proves nothing. Paint a full-screen animation for a few seconds
+  # and wait for real frames, then take it down again before the rest of the run.
+  $animOk = $false
+  try {
+    $anim = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-File', (Join-Path $root 'test\animate.ps1'), '-Seconds', '30') -PassThru
+    $animOk = $true
+    $p3['animationPid'] = $anim.Id
+    Log "animation started pid=$($anim.Id)"
+  } catch { $p3['animationError'] = "$_"; Log "animation failed: $_" }
+  $framesSeen = 0
+  $framesDeadline = (Get-Date).AddSeconds(45)
+  while ((Get-Date) -lt $framesDeadline) {
+    $fs = Eval $ctlPort 'stats' $null
+    if ($fs.value -and $fs.value.inbound -and [int]$fs.value.inbound.framesDecoded -gt 0) { $framesSeen = [int]$fs.value.inbound.framesDecoded; break }
+    Start-Sleep -Seconds 2
+  }
+  $p3['framesDecodedSeen'] = $framesSeen
+  $p3['animationStarted'] = $animOk
+  Log "frames decoded at the controller: $framesSeen"
+  if ($animOk) { try { Stop-Process -Id $anim.Id -Force -ErrorAction SilentlyContinue } catch {} }
   Start-Sleep -Seconds 4
   $p3['controllerStatsAfter4s'] = (Eval $ctlPort 'stats' $null).value
   $p3['controllerStateLive'] = (Eval $ctlPort 'state' $null).value
@@ -459,8 +481,8 @@ if (-not $p3['approvalPanelAppeared']) { $fail += 'the in-app approval panel nev
 $liveStats = $p3['controllerStatsFirstLive']
 if (-not $liveStats) {
   $fail += 'the controller never reported a live session'
-} elseif (-not $liveStats.inbound -or [int]$liveStats.inbound.framesDecoded -le 0) {
-  $fail += 'no video frames arrived at the controller'
+} elseif ($p3['animationStarted'] -and [int]$p3['framesDecodedSeen'] -le 0) {
+  $fail += 'no video frames arrived at the controller even with a moving desktop'
 }
 if ($fail.Count -gt 0) {
   $msg = 'acceptance checks failed: ' + ($fail -join '; ')

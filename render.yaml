@@ -1,0 +1,14 @@
+# Render Blueprint for the Ics Desk signaling server.
+# The server itself is deployed unchanged; this file only describes the host.
+# In the Render dashboard: New > Blueprint, pick this repo, Apply.
+services:
+  - type: web
+    name: icsdesk-signal
+    runtime: node
+    plan: free
+    region: virginia
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: commit

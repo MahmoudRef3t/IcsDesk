@@ -174,13 +174,21 @@ try {
 
   # ---- 7. a real picture of the session, carried in the log
   if ($m.summary.connected -eq $true) {
-    $shotFile = Join-Path $PWD ("test-artifacts\session-" + $role + ".png")
+    $shotFile = Join-Path $PWD ("test-artifacts\\session-" + $role + ".png")
     New-Item -ItemType Directory -Force -Path (Split-Path $shotFile) | Out-Null
     $shotRaw = RunNode @("$port", 'shot', $shotFile)
-    $shotInfo = ($shotRaw -split "`n" | Where-Object { $_ -match '"shot"' })
-    $result.shot = $shotInfo
-    Log ("shot: " + $shotInfo)
-    foreach ($line in ($shotRaw -split "`n")) { if ($line -match '^SHOTCHUNK:') { Write-Host $line } }
+    $result.shotRaw = ($shotRaw -split "`n" | Where-Object { $_ -match '"shot"' } | Select-Object -First 1)
+    Log ("shot result: " + $result.shotRaw)
+    if (Test-Path $shotFile) {
+      $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($shotFile))
+      $result.shotBytes = (Get-Item $shotFile).Length
+      for ($i = 0; $i -lt $b64.Length; $i += 3000) {
+        $len = [Math]::Min(3000, $b64.Length - $i)
+        Write-Host ("SHOTCHUNK:" + $b64.Substring($i, $len))
+      }
+    } else {
+      Log 'no screenshot file was written'
+    }
   }
 
   $result.finalState = (Measure-Cmd @("$port", 'state'))

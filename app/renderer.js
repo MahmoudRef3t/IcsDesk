@@ -298,7 +298,18 @@ async function startController() {
   S.dc.chat = pc.createDataChannel('chat');
   S.dc.file = pc.createDataChannel('file');
   bindChat(S.dc.chat); bindFile(S.dc.file);
-  pc.addTransceiver('video', { direction: 'recvonly' });
+  const vidTr = pc.addTransceiver('video', { direction: 'recvonly' });
+  // Prefer H.264 for the screen stream: on Windows it can be hardware encoded,
+  // which usually buys frames and CPU over software VP8. Everything else stays
+  // in the list as a fallback, so a peer without H.264 still connects.
+  try {
+    const caps = RTCRtpSender.getCapabilities('video');
+    if (caps && caps.codecs && vidTr.setCodecPreferences) {
+      const h264 = caps.codecs.filter(c => /H264/i.test(c.mimeType));
+      const rest = caps.codecs.filter(c => !/H264/i.test(c.mimeType));
+      if (h264.length) vidTr.setCodecPreferences([...h264, ...rest]);
+    }
+  } catch {}
   pc.addTransceiver('audio', { direction: 'sendrecv' });
   pc.addTransceiver('audio', { direction: 'recvonly' });
   await pc.setLocalDescription(await pc.createOffer());

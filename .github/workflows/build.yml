@@ -164,3 +164,49 @@ jobs:
         with:
           name: test-artifacts
           path: test-artifacts
+
+  # The emergency shortcut gets its own job so that its blocking shell call can
+  # only cost this job, never the acceptance gate. It runs the same script with
+  # -OnlyEmergency: server, two instances, a live session, then Ctrl+Shift+Q, and
+  # the shell call itself runs in a child process with a 20 second bound.
+  emergency:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server deps
+        working-directory: server
+        run: npm install
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-Windows
+          path: ${{ runner.temp }}/art/IcsDesk-Windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: ${{ runner.temp }}/art/IcsDesk-unpacked
+      - name: Run the emergency shortcut check
+        shell: powershell
+        timeout-minutes: 10
+        run: |
+          Write-Host 'this job runs the emergency stage; it is not skipped here'
+          ./test/run-tests.ps1 -OnlyEmergency
+      - name: Print the end of the emergency log
+        if: always()
+        shell: powershell
+        run: |
+          $h = 'test-artifacts/logs/harness.log'
+          if (Test-Path $h) {
+            $hl = Get-Content -LiteralPath $h
+            "harness lines: $($hl.Count)"
+            $hl | Select-Object -Last 30 | ForEach-Object { $_ }
+          } else { 'no harness log was written' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emergency-artifacts
+          path: test-artifacts

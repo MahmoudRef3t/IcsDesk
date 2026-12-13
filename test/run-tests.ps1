@@ -1,3 +1,5 @@
+param([switch]$SkipEmergency)
+
 # Ics Desk - Windows acceptance test run (GitHub Actions windows-latest)
 # Drives two real instances of the built app, captures screenshots and logs,
 # and writes test-artifacts/report.json + report.md.
@@ -22,8 +24,22 @@ function Log([string]$m) {
   Write-Host $s
   Add-Content -LiteralPath $harnessLog -Value $s
 }
+# ---- heartbeat -------------------------------------------------------------
+# A second thread writes the statement we are on every three seconds. When the
+# run dies silently, the last heartbeat names where it stopped, not just the
+# last thing that happened to be printed.
+$global:deskStep = 'boot'
+$global:deskHeartbeat = Join-Path $logs 'heartbeat.log'
+$hbTimer = New-Object System.Timers.Timer 3000
+$hbTimer.AutoReset = $true
+Register-ObjectEvent -InputObject $hbTimer -EventName Elapsed -SourceIdentifier deskHb -Action {
+  try { Add-Content -LiteralPath $global:deskHeartbeat -Value ("[hb " + (Get-Date -Format 'HH:mm:ss') + "] " + $global:deskStep) } catch {}
+} | Out-Null
+$hbTimer.Start()
+
 function Clip([string]$s, [int]$n) { if ($null -eq $s) { return '' }; if ($s.Length -le $n) { return $s }; return $s.Substring(0, $n) }
 function Node([string[]]$a, [int]$TimeoutSec = 30) {
+  $global:deskStep = 'node: ' + ($a -join ' ')
   # Every devtools call is bounded. One that stops answering used to hang the
   # whole acceptance run until the job timeout, which is exactly how run #80
   # died; now it is logged as a timeout and the run carries on to its verdict.
@@ -57,6 +73,7 @@ function Eval([int]$port, [string]$snip, $arg) {
   try { return ($raw | ConvertFrom-Json) } catch { return [pscustomobject]@{ ok = $false; error = $raw } }
 }
 function Shot([int]$port, [string]$name) {
+  $global:deskStep = 'shot: ' + $name
   $p = Join-Path $shots ($name + '.png')
   # A single stuck screenshot must not hang the whole check: give it 20s, then
   # kill it, log it, and carry on. An earlier run sat here until the job timeout.
@@ -64,9 +81,11 @@ function Shot([int]$port, [string]$name) {
   $se = Join-Path $logs ('shot_' + $name + '.err')
   try {
     $proc = Start-Process -FilePath $node -ArgumentList @($cdpJs, 'shot', "$port", "$p") -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
-    if (-not $proc.WaitForExit(20000)) {
+    # A screenshot is evidence, never a check: a window that is covered can take
+    # the compositor a long time, so it gets five seconds and no more.
+    if (-not $proc.WaitForExit(5000)) {
       try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
-      Log "shot $name TIMED OUT after 20s"
+      Log "shot $name skipped (took longer than 5s)"
       return
     }
     Log ("shot $name -> exit " + $proc.ExitCode + " file=" + (Test-Path $p))
@@ -316,7 +335,7 @@ try {
   Log 'waiting for the in-app approval panel on the host...'
   $p3['permissionDialogAppeared'] = $false
   $gotRequest = $false
-  $deadline = (Get-Date).AddSeconds(45)
+  $deadline = (Get-Date).AddSeconds(30)
   while ((Get-Date) -lt $deadline -and -not $gotRequest) {
     $st = Eval $hostPort 'state' $null
     if ($st.value -and $st.value.peerId) { $gotRequest = $true; $p3['hostSawRequest'] = $st.value.peerId }
@@ -338,7 +357,7 @@ try {
   # wait for the session to go live on the controller
   Log 'waiting for the session to go live on the controller...'
   $live = $null
-  $deadline = (Get-Date).AddSeconds(60)
+  $deadline = (Get-Date).AddSeconds(45)
   while ((Get-Date) -lt $deadline) {
     $s = Eval $ctlPort 'stats' $null
     if ($s.ok -and $s.value -and $s.value.connectionState -eq 'connected') { $live = $s.value; break }
@@ -351,13 +370,14 @@ try {
   # and wait for real frames, then take it down again before the rest of the run.
   $animOk = $false
   try {
+    $global:deskStep = 'start animation'
     $anim = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-File', (Join-Path $root 'test\animate.ps1'), '-Seconds', '30') -PassThru
     $animOk = $true
     $p3['animationPid'] = $anim.Id
     Log "animation started pid=$($anim.Id)"
   } catch { $p3['animationError'] = "$_"; Log "animation failed: $_" }
   $framesSeen = 0
-  $framesDeadline = (Get-Date).AddSeconds(45)
+  $framesDeadline = (Get-Date).AddSeconds(25)
   while ((Get-Date) -lt $framesDeadline) {
     $fs = Eval $ctlPort 'stats' $null
     if ($fs.value -and $fs.value.inbound -and [int]$fs.value.inbound.framesDecoded -gt 0) { $framesSeen = [int]$fs.value.inbound.framesDecoded; break }
@@ -405,6 +425,7 @@ try {
   try {
     Eval $hostPort 'keys-install' $null | Out-Null
     $wshell = New-Object -ComObject WScript.Shell
+    $global:deskStep = 'AppActivate host'
     $wshell.AppActivate($procs['host'].Id) | Out-Null
     Start-Sleep -Milliseconds 800
     Eval $ctlPort 'focus-video' $null | Out-Null
@@ -449,21 +470,29 @@ try {
     Shot $ctlPort '14-controller-file-transfer-done'
   } catch { $p3['file']['error'] = "$_" }
 
-  # emergency shortcut
-  $p3['emergency'] = [ordered]@{}
-  try {
-    Log 'sending Ctrl+Shift+Q to the desktop'
-    $wshell = New-Object -ComObject WScript.Shell
-    $wshell.AppActivate($procs['host'].Id) | Out-Null
-    Start-Sleep -Milliseconds 600
-    [System.Windows.Forms.SendKeys]::SendWait('^+q')
-    Start-Sleep -Seconds 4
-    $p3['emergency']['controller'] = (Eval $ctlPort 'state' $null).value
-    $p3['emergency']['host'] = (Eval $hostPort 'state' $null).value
-    Shot $ctlPort '15-controller-after-emergency'
-    Shot $hostPort '16-host-after-emergency'
-    $p3['emergency']['ended'] = [bool]($p3['emergency']['controller'].sessionVisible -eq $false)
-  } catch { $p3['emergency']['error'] = "$_" }
+  # The emergency shortcut is driven through the Windows shell (AppActivate +
+  # SendKeys). That call has blocked this process for the whole job timeout more
+  # than once, so the gate can leave it out with -SkipEmergency; it then runs in
+  # its own step, where a block can only cost that step.
+  if (-not $SkipEmergency) {
+    # emergency shortcut
+    $p3['emergency'] = [ordered]@{}
+    try {
+      Log 'sending Ctrl+Shift+Q to the desktop'
+      $wshell = New-Object -ComObject WScript.Shell
+      $global:deskStep = 'AppActivate host'
+      $wshell.AppActivate($procs['host'].Id) | Out-Null
+      Start-Sleep -Milliseconds 600
+      $global:deskStep = 'SendKeys Ctrl+Shift+Q'
+      [System.Windows.Forms.SendKeys]::SendWait('^+q')
+      Start-Sleep -Seconds 4
+      $p3['emergency']['controller'] = (Eval $ctlPort 'state' $null).value
+      $p3['emergency']['host'] = (Eval $hostPort 'state' $null).value
+      Shot $ctlPort '15-controller-after-emergency'
+      Shot $hostPort '16-host-after-emergency'
+      $p3['emergency']['ended'] = [bool]($p3['emergency']['controller'].sessionVisible -eq $false)
+    } catch { $p3['emergency']['error'] = "$_" }
+  }
 
   # settings light / dark
   $p3['settings'] = [ordered]@{}
@@ -512,6 +541,7 @@ if ($fail.Count -gt 0) {
   throw $msg
 }
 Log 'VERDICT: PASS - the request arrived, the panel was answered, and video streamed'
+if ($SkipEmergency) { Log 'NOTE: the emergency shortcut stage was left out of this run' }
 
 # ---------------------------------------------------------------- 4. teardown + logs
 Log '=== stage 4: collect logs and stop processes ==='
@@ -539,42 +569,70 @@ foreach ($base in $bases) {
 Get-ChildItem -Path $logs -ErrorAction SilentlyContinue | ForEach-Object { Log ("log file: " + $_.Name + " " + $_.Length + " bytes") }
 
 $report['finished'] = (Get-Date).ToString('o')
-$report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $art 'report.json') -Encoding UTF8
+
+# ---------------------------------------------------------------- 4. report files
+# Run #12 passed every acceptance check and then stopped dead right here: the
+# step sat for ten minutes after the log listing and was killed by its cap, so
+# the run failed on the write of its own report. The JSON is now built in a job
+# with a bound, so a slow or stuck serialiser costs 90 seconds and a line in the
+# log, not the run.
+Log '=== stage 4b: write the report files ==='
+$global:deskStep = 'report.json'
+$jsonPath = Join-Path $art 'report.json'
+try {
+  $job = Start-Job -ScriptBlock {
+    param($p, $o)
+    $o | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $p -Encoding UTF8
+  } -ArgumentList $jsonPath, $report
+  if (Wait-Job $job -Timeout 90) {
+    Receive-Job $job -ErrorAction SilentlyContinue | Out-Null
+    if (Test-Path $jsonPath) { Log ('report.json written: ' + (Get-Item $jsonPath).Length + ' bytes') }
+    else { Log 'report.json job finished but wrote no file' }
+  } else {
+    Stop-Job $job -ErrorAction SilentlyContinue
+    Log 'report.json did not finish within 90s and was dropped'
+  }
+  Remove-Job $job -Force -ErrorAction SilentlyContinue
+} catch { Log ('report.json write failed: ' + $_) }
 
 # markdown summary
-$md = @()
-$md += '# Ics Desk - Windows run report'
-$md += ''
-$md += 'Run at ' + (Get-Date).ToString('o') + ' on ' + $env0.computer + ' (' + $env0.os + ')'
-$md += ''
-$md += '## Environment'
-$md += '```'
-$md += ($env0 | ConvertTo-Json -Compress)
-$md += '```'
-$md += ''
-$md += '## Build'
-$md += '```'
-$md += ($report['build'] | ConvertTo-Json -Compress)
-$md += '```'
-$md += ''
-$md += '## Point 1: launch + device ID'
-$md += '```'
-$md += ($report['point1_launch_and_id'] | ConvertTo-Json -Depth 6 -Compress)
-$md += '```'
-$md += ''
-$md += '## Point 2/3/4: server, session, streaming, input'
-$md += '```'
-$md += ($report['point3_session'] | ConvertTo-Json -Depth 8 -Compress)
-$md += '```'
-$md += ''
-$md += '## Screenshots'
-$md += '```'
-$md += ((Get-ChildItem $shots -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Length }) -join "`n")
-$md += '```'
-Set-Content -LiteralPath (Join-Path $art 'report.md') -Value ($md -join "`n") -Encoding UTF8
-Log 'report written'
+$global:deskStep = 'report.md'
+try {
+  $md = @()
+  $md += '# Ics Desk - Windows run report'
+  $md += ''
+  $md += 'Run at ' + (Get-Date).ToString('o') + ' on ' + $env0.computer + ' (' + $env0.os + ')'
+  $md += ''
+  $md += '## Environment'
+  $md += '```'
+  $md += ($env0 | ConvertTo-Json -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Build'
+  $md += '```'
+  $md += ($report['build'] | ConvertTo-Json -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Point 1: launch + device ID'
+  $md += '```'
+  $md += ($report['point1_launch_and_id'] | ConvertTo-Json -Depth 6 -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Point 2/3/4: server, session, streaming, input'
+  $md += '```'
+  $md += ($report['point3_session'] | ConvertTo-Json -Depth 8 -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Screenshots'
+  $md += '```'
+  $md += ((Get-ChildItem $shots -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Length }) -join "`n")
+  $md += '```'
+  Set-Content -LiteralPath (Join-Path $art 'report.md') -Value ($md -join "`n") -Encoding UTF8
+  Log 'report.md written'
+} catch { Log ('report.md write failed: ' + $_) }
 
 # print the small text evidence into the job log
+$global:deskStep = 'evidence print'
 foreach ($f in @('report.md','logs/server-data.json','logs/store_1.json','logs/controller.err.log','logs/host.err.log','logs/packaged.err.log','logs/packaged-restart.err.log','logs/server.out.log')) {
   $fp = Join-Path $art $f
   if (Test-Path $fp) {
@@ -582,5 +640,13 @@ foreach ($f in @('report.md','logs/server-data.json','logs/store_1.json','logs/c
     Get-Content -LiteralPath $fp -TotalCount 120 | ForEach-Object { Write-Host $_ }
     Log ("===== END " + $f)
   }
+}
+
+$global:deskStep = 'teardown'
+try { $hbTimer.Stop(); Unregister-Event -SourceIdentifier deskHb -ErrorAction SilentlyContinue } catch {}
+if (Test-Path $global:deskHeartbeat) {
+  $hbLines = Get-Content -LiteralPath $global:deskHeartbeat
+  "heartbeat lines: $($hbLines.Count)"
+  $hbLines | Select-Object -Last 20 | ForEach-Object { Write-Host $_ }
 }
 Log 'done'

@@ -1,0 +1,135 @@
+name: Server address check
+
+# Proves the stored server address behaves on a real packaged app:
+# 1. a store an early build left pointing at localhost is corrected on start
+# 2. Settings refuses a loopback address unless "I run a local server" is ticked
+# 3. a deliberate loopback is kept across a restart
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Restore the app icon from base64
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path app/build | Out-Null
+          $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+          [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
+      - name: Install app deps
+        working-directory: app
+        run: npm install
+      - name: Pack the app
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --dir
+      - name: Install server deps (for the CDP client)
+        working-directory: server
+        run: npm install
+      - name: Stale localhost store is corrected and Settings refuses a loopback
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+          $exe = (Get-ChildItem app/dist/win-unpacked -Filter 'Ics Desk.exe' | Select-Object -First 1).FullName
+          $store = Join-Path $env:APPDATA 'Ics Desk\ics-desk.json'
+          New-Item -ItemType Directory -Force -Path (Split-Path $store) | Out-Null
+          # exactly what an early build left behind, written without a BOM
+          $seed = [ordered]@{ id = '123456789'; secret = ('a' * 64); server = 'http://localhost:8080'; name = 'stale-pc'; theme = 'light'; contacts = @() }
+          [IO.File]::WriteAllText($store, ($seed | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+
+          function Eval([string]$snip, $arg) {
+            $a = @('eval', '9333', $snip)
+            if ($null -ne $arg) { $a += [string]$arg }
+            $raw = & $node test/cdp.js @a 2>&1
+            $last = @($raw) | Select-Object -Last 1
+            "  eval $snip -> $last"
+            return ($last | ConvertFrom-Json)
+          }
+
+          function Start-App {
+            $proc = Start-Process -FilePath $exe -ArgumentList @('--remote-debugging-port=9333') -PassThru
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Seconds 2
+              try { Invoke-RestMethod -Uri 'http://127.0.0.1:9333/json/version' -TimeoutSec 3 | Out-Null; return $proc } catch {}
+            }
+            throw 'the app never exposed the devtools endpoint'
+          }
+
+          $fails = @()
+          $p = Start-App
+          Start-Sleep -Seconds 3
+
+          # 1. the stale localhost value is replaced on start
+          $onDisk = (Get-Content -Raw $store | ConvertFrom-Json).server
+          "store after start: $onDisk"
+          if ($onDisk -ne 'https://icsdesk-signal.onrender.com') { $fails += "stored server was not corrected (found $onDisk)" }
+          Eval 'settings-open' $null | Out-Null
+          Start-Sleep -Milliseconds 800
+          $s1 = Eval 'settings-server' $null
+          "field: $($s1.value.srv)  localRowShown: $($s1.value.localShown)"
+          if ($s1.value.srv -ne 'https://icsdesk-signal.onrender.com') { $fails += "the settings field shows $($s1.value.srv)" }
+          if ($s1.value.localShown) { $fails += 'the local-server row appeared for a real address' }
+
+          # 2. a loopback address is refused without the tick
+          Eval 'set-server' 'http://localhost:8080' | Out-Null
+          Start-Sleep -Milliseconds 500
+          $s2 = Eval 'settings-server' $null
+          if (-not $s2.value.localShown) { $fails += 'the local-server row did not appear for a loopback address' }
+          Eval 'save-settings' $null | Out-Null
+          Start-Sleep -Milliseconds 800
+          $s3 = Eval 'settings-server' $null
+          # a picture of the dialog with the tick row showing, so the row can be
+          # looked at instead of assumed
+          $png = Join-Path $PWD 'settings-local-row.png'
+          & $node test/cdp.js shot 9333 $png 2>&1 | Select-Object -Last 1
+          if (Test-Path $png) {
+            "shot saved $((Get-Item $png).Length) bytes"
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($png))
+            for ($i = 0; $i -lt $b64.Length; $i += 800) { 'SHOTCHUNK:' + $b64.Substring($i, [Math]::Min(800, $b64.Length - $i)) }
+          } else { 'shot missing' }
+          "after refused save: dialogOpen=$($s3.value.dialogOpen) toast='$($s3.value.toast)'"
+          if (-not $s3.value.dialogOpen) { $fails += 'the dialog closed on a loopback address without the tick' }
+          $onDisk2 = (Get-Content -Raw $store | ConvertFrom-Json).server
+          if ($onDisk2 -ne 'https://icsdesk-signal.onrender.com') { $fails += "a loopback reached the store anyway ($onDisk2)" }
+
+          # 3. with the tick it saves and is recorded as deliberate
+          Eval 'tick-local' $null | Out-Null
+          Start-Sleep -Milliseconds 300
+          Eval 'save-settings' $null | Out-Null
+          Start-Sleep -Seconds 1
+          $s4 = Eval 'settings-server' $null
+          $onDisk3 = Get-Content -Raw $store | ConvertFrom-Json
+          "after deliberate save: dialogOpen=$($s4.value.dialogOpen) store=$($onDisk3.server) localServer=$($onDisk3.localServer)"
+          if ($s4.value.dialogOpen) { $fails += 'the dialog stayed open after a deliberate loopback save' }
+          if ($onDisk3.server -ne 'http://localhost:8080') { $fails += "the deliberate loopback was not saved ($($onDisk3.server))" }
+          if (-not $onDisk3.localServer) { $fails += 'the deliberate flag was not recorded' }
+
+          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 3
+
+          # 4. a deliberate loopback survives the next start
+          $p2 = Start-App
+          Start-Sleep -Seconds 3
+          $onDisk4 = (Get-Content -Raw $store | ConvertFrom-Json).server
+          "store after restart: $onDisk4"
+          if ($onDisk4 -ne 'http://localhost:8080') { $fails += "the deliberate loopback was overwritten on restart ($onDisk4)" }
+          Stop-Process -Id $p2.Id -Force -ErrorAction SilentlyContinue
+
+          if ($fails.Count -gt 0) {
+            foreach ($f in $fails) { "FAIL: $f" }
+            throw ('server address checks failed: ' + ($fails -join '; '))
+          }
+          'PASS: stale localhost corrected, loopback refused unless deliberate, deliberate choice kept'

@@ -1,0 +1,187 @@
+name: Clipboard check
+
+# Two instances of the packaged app on one Windows machine, a real session
+# between them, and the real Windows clipboard on both ends. Proves:
+# 1. the clipboard button only appears inside a full-control session
+# 2. a text copied on the host arrives at the controller and can be copied there
+# 3. the controller's copy really lands in the Windows clipboard
+# The session runs against a signalling server started inside the job, so the
+# check never depends on the deployed server, its rate limits, or its registry.
+# It does not prove the two machines path: both instances share one desktop.
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Restore the app icon from base64
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path app/build | Out-Null
+          $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+          [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
+      - name: Install app deps
+        working-directory: app
+        run: npm install
+      - name: Pack the app
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npx electron-builder --win --dir
+      - name: Install server deps (for the CDP client)
+        working-directory: server
+        run: npm install
+      - name: Clipboard both ways in a real session
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+          $exe = (Get-ChildItem app/dist/win-unpacked -Filter 'Ics Desk.exe' | Select-Object -First 1).FullName
+
+          function Eval([int]$port, [string]$snip, $arg) {
+            $a = @('eval', "$port", $snip)
+            if ($null -ne $arg) { $a += [string]$arg }
+            $raw = & $node test/cdp.js @a 2>&1
+            $last = @($raw) | Select-Object -Last 1
+            "  eval[$port] $snip -> $last"
+            return ($last | ConvertFrom-Json)
+          }
+          function WaitUp([int]$port) {
+            for ($i = 0; $i -lt 40; $i++) {
+              Start-Sleep -Seconds 2
+              try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/version" -TimeoutSec 3 | Out-Null; return $true } catch {}
+            }
+            return $false
+          }
+          function Focus([int]$procId) {
+            $w = New-Object -ComObject WScript.Shell
+            $w.AppActivate($procId) | Out-Null
+            Start-Sleep -Milliseconds 800
+          }
+
+          function SeedStore([string]$dir) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $id = '1' + (Get-Random -Minimum 10000000 -Maximum 99999999)
+            $o = [ordered]@{ id = $id; secret = ('a' * 64); server = 'http://localhost:8080'; localServer = $true; name = 'clip-check'; theme = 'light'; contacts = @() }
+            [IO.File]::WriteAllText((Join-Path $dir 'ics-desk.json'), ($o | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+            return $id
+          }
+
+          $fails = @()
+          $srv = Start-Process -FilePath $node -ArgumentList @('server/server.js') -PassThru -RedirectStandardOutput "$env:TEMP\srv.out" -RedirectStandardError "$env:TEMP\srv.err"
+          $srvUp = $false
+          for ($i = 0; $i -lt 20; $i++) {
+            Start-Sleep -Milliseconds 700
+            try { Invoke-RestMethod -Uri 'http://127.0.0.1:8080/health' -TimeoutSec 2 | Out-Null; $srvUp = $true; break } catch {}
+          }
+          "local signalling server up: $srvUp"
+          if (-not $srvUp) { throw 'the local signalling server did not start' }
+
+          $hostStore = "$env:TEMP\desk-host"
+          $ctlStore = "$env:TEMP\desk-ctl"
+          $hostSeedId = SeedStore $hostStore
+          $ctlSeedId = SeedStore $ctlStore
+          "seeded ids: host $hostSeedId controller $ctlSeedId"
+
+          $hostP = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$hostStore", '--remote-debugging-port=9341') -PassThru
+          if (-not (WaitUp 9341)) { throw 'the host instance never exposed devtools' }
+          $ctlP = Start-Process -FilePath $exe -ArgumentList @("--user-data-dir=$ctlStore", '--remote-debugging-port=9342') -PassThru
+          if (-not (WaitUp 9342)) { throw 'the controller instance never exposed devtools' }
+          Start-Sleep -Seconds 4
+
+          $hostId = ((Eval 9341 'id' $null).value -replace '\D', '')
+          "host id: $hostId"
+          if ($hostId.Length -ne 9) { throw "host id looks wrong: $hostId" }
+
+          # the clipboard button must not exist before a session
+          $before = Eval 9342 'clip-state' $null
+          "clipboard before a session: shown=$($before.value.shown)"
+          if ($before.value.shown) { $fails += 'the clipboard button was visible before any session' }
+
+          Eval 9342 'set-peer' $hostId | Out-Null
+          Start-Sleep -Milliseconds 500
+          Eval 9342 'click-sel' '#connect' | Out-Null
+
+          # host answers the in-app approval panel
+          $gotRequest = $false
+          $deadline = (Get-Date).AddSeconds(60)
+          while ((Get-Date) -lt $deadline -and -not $gotRequest) {
+            $st = Eval 9341 'state' $null
+            if ($st.value -and $st.value.peerId) { $gotRequest = $true } else { Start-Sleep -Seconds 1 }
+          }
+          "host saw the request: $gotRequest"
+          if (-not $gotRequest) { $fails += 'the host never saw the incoming request' }
+          Focus $hostP.Id
+          Eval 9341 'click-sel' '#apControl' | Out-Null
+
+          # wait for the session to be live on the controller
+          $live = $false
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline -and -not $live) {
+            $s = Eval 9342 'stats' $null
+            if ($s.value -and $s.value.connectionState -eq 'connected') { $live = $true } else { Start-Sleep -Seconds 2 }
+          }
+          "session live: $live"
+          if (-not $live) { throw 'the session never went live, so the clipboard could not be tested' }
+          Start-Sleep -Seconds 3
+
+          # 1. the button appears inside the session on both ends
+          $hState = Eval 9341 'clip-state' $null
+          $cState = Eval 9342 'clip-state' $null
+          "host button shown: $($hState.value.shown)   controller button shown: $($cState.value.shown)"
+          if (-not $hState.value.shown) { $fails += 'no clipboard button on the host inside a control session' }
+          if (-not $cState.value.shown) { $fails += 'no clipboard button on the controller inside a control session' }
+
+          # 2. a real Windows clipboard value travels from the host to the controller
+          $secret = 'ICS-CLIP-' + (Get-Random -Minimum 100000 -Maximum 999999)
+          Set-Clipboard -Value $secret
+          "windows clipboard set to: $secret"
+          Focus $hostP.Id
+          Eval 9341 'clip-open' $null | Out-Null
+          Start-Sleep -Milliseconds 700
+          Eval 9341 'clip-send' $null | Out-Null
+          Start-Sleep -Seconds 2
+          $after = Eval 9342 'clip-state' $null
+          "controller after the host sent: $($after.value | ConvertTo-Json -Compress)"
+          if ($after.value.copyDisabled) { $fails += 'the controller never offered the received text' }
+
+          # 3. the controller's copy really lands in the Windows clipboard
+          Set-Clipboard -Value 'ICS-OTHER-VALUE'
+          Start-Sleep -Milliseconds 400
+          Focus $ctlP.Id
+          Eval 9342 'clip-copy' $null | Out-Null
+          Start-Sleep -Seconds 2
+          $got = Get-Clipboard
+          "windows clipboard after the controller copied: $got"
+          if ($got -ne $secret) { $fails += "the controller's copy did not reach the Windows clipboard (found '$got')" }
+
+          # picture of the host panel with the clipboard button and dialog
+          Focus $hostP.Id
+          Eval 9341 'clip-open' $null | Out-Null
+          Start-Sleep -Milliseconds 700
+          & $node test/cdp.js shot 9341 "$PWD\clipboard-panel.png" 2>&1 | Select-Object -Last 1
+          if (Test-Path "$PWD\clipboard-panel.png") {
+            $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\clipboard-panel.png"))
+            for ($i = 0; $i -lt $b64.Length; $i += 400) { 'SHOTCHUNK:' + $b64.Substring($i, [Math]::Min(400, $b64.Length - $i)) }
+          }
+
+          Stop-Process -Id $hostP.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $ctlP.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Id $srv.Id -Force -ErrorAction SilentlyContinue
+
+          if ($fails.Count -gt 0) {
+            foreach ($f in $fails) { "FAIL: $f" }
+            throw ('clipboard checks failed: ' + ($fails -join '; '))
+          }
+          "PASS: the clipboard button appears only in a control session, text travelled both ways, and the controller's copy reached the Windows clipboard"

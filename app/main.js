@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, screen, shell, Menu, globalShortcut, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, ipcMain, session, desktopCapturer, dialog, screen, shell, Menu, globalShortcut, powerSaveBlocker, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -112,6 +112,22 @@ ipcMain.on('approval-answer', (_e, msg) => {
   done(msg.mode === 'control' || msg.mode === 'view' ? msg.mode : null);
 });
 
+// Clipboard access is only available to the focused application window.
+function clipboardFromDesk(e) {
+  return !!win && !win.isDestroyed() && win.isFocused() && e.sender === win.webContents
+    && e.senderFrame === win.webContents.mainFrame;
+}
+ipcMain.handle('clipboard-read', e => {
+  if (!clipboardFromDesk(e)) return null;
+  const text = clipboard.readText();
+  return text && Buffer.byteLength(text, 'utf8') <= 8192 ? text : null;
+});
+ipcMain.handle('clipboard-write', (e, text) => {
+  if (!clipboardFromDesk(e) || typeof text !== 'string' || !text || Buffer.byteLength(text, 'utf8') > 8192) return false;
+  clipboard.writeText(text);
+  return true;
+});
+
 // ---- received files ----
 ipcMain.handle('save-file', async (_e, { name, data }) => {
   const dir = path.join(app.getPath('downloads'), 'IcsDesk');
@@ -144,6 +160,13 @@ function loadStore() {
   try { cfg = JSON.parse(fs.readFileSync(path.join(__dirname, 'config.json'), 'utf8')); } catch {}
   store = s;
   if (!/^[1-9]\d{8}$/.test(store.id || '') || !/^[0-9a-f]{64}$/.test(store.secret || '')) newIdentity();
+  // An early build stored http://localhost:8080, and a stored value beats the
+  // shipped one, so a machine that never opened Settings kept dialling a server
+  // inside itself: it looked connected while reaching nothing. If the shipped
+  // config names a real server, a stored loopback address is stale, not a
+  // choice. The one exception is a loopback the person saved on purpose.
+  const isLoop = v => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?\/?$/i.test(String(v || '').trim());
+  if (isLoop(store.server) && !store.localServer && cfg.server && !isLoop(cfg.server)) store.server = cfg.server;
   store.server = store.server || cfg.server || 'http://localhost:8080';
   store.ice = Array.isArray(store.ice) ? store.ice : (cfg.ice || []);
   store.contacts = Array.isArray(store.contacts) ? store.contacts : [];
@@ -153,7 +176,7 @@ function loadStore() {
 }
 ipcMain.handle('store-get', () => store);
 ipcMain.handle('store-set', (_e, patch) => {
-  for (const k of ['server', 'ice', 'contacts', 'name', 'theme', 'last']) if (patch && k in patch) store[k] = patch[k];
+  for (const k of ['server', 'ice', 'contacts', 'name', 'theme', 'last', 'localServer']) if (patch && k in patch) store[k] = patch[k];
   writeStore();
   return store;
 });
@@ -180,7 +203,9 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.on('render-process-gone', () => { releaseAll(); win.reload(); });
-  win.loadFile('index.html');
+  // The window shows its own version; hand it the packaged one so the About line
+  // can never drift from the build.
+  win.loadFile('index.html', { query: { v: app.getVersion() } });
 }
 
 // only one instance at a time

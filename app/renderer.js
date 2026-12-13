@@ -51,14 +51,24 @@ function normServer(v) {
   v = String(v).trim().replace(/\/+$/, '');
   return /^https?:\/\//i.test(v) ? v : 'http://' + v;
 }
+// A loopback address means "a server on this same PC". It only works if one is
+// actually running there, so it is never a silent default.
+const isLoop = v => /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?\/?$/i.test(String(v || '').trim());
+function toggleLocalRow() {
+  const loop = isLoop(normServer($('#sSrv').value || S.dev.server));
+  $('#sLocalRow').classList.toggle('hidden', !loop);
+}
 function openSettings() {
   $('#sName').value = S.dev.name; $('#sSrv').value = S.dev.server;
+  $('#sLocal').checked = !!S.dev.localServer;
+  toggleLocalRow();
   const abSrv = $('#abSrv'); if (abSrv) abSrv.textContent = S.dev.server || '';
   $('#sIce').value = S.dev.ice && S.dev.ice.length ? JSON.stringify(S.dev.ice) : '';
   applyTheme(document.documentElement.dataset.theme);
   $('#setDlg').showModal();
 }
 $('#btnSet').onclick = $('#offSet').onclick = openSettings;
+$('#sSrv').addEventListener('input', toggleLocalRow);
 $('#setForm').addEventListener('submit', e => {
   if (e.submitter && e.submitter.value !== 'ok') return;
   e.preventDefault();
@@ -67,8 +77,13 @@ $('#setForm').addEventListener('submit', e => {
   if (raw) { try { ice = JSON.parse(raw); if (!Array.isArray(ice)) throw 0; } catch { return toast('صيغة خوادم TURN غير صحيحة', 'err'); } }
   const name = $('#sName').value.trim().slice(0, 30) || S.dev.name;
   const server = normServer($('#sSrv').value || S.dev.server);
+  // Refuse a loopback address unless the person ticked that they run a server on
+  // this PC. Silently saving one is what left a machine dialling itself.
+  if (isLoop(server) && !$('#sLocal').checked) {
+    return toast('العنوان ده محلي (localhost)، يعني سيرفر جوّه الجهاز ده. لو مش بتشغّل سيرفر محلي، رجّع عنوان السيرفر الجاهز.', 'err');
+  }
   const reconnect = name !== S.dev.name || server !== S.dev.server;
-  persist({ name, server, ice });
+  persist({ name, server, ice, localServer: isLoop(server) && $('#sLocal').checked });
   $('#devName').textContent = name;
   $('#setDlg').close();
   if (reconnect) { const old = S.ws; S.ws = null; if (old) old.close(); clearTimeout(S.wsTimer); S.wsTry = 0; setNet(false); connectWS(); }
@@ -309,6 +324,7 @@ async function startController() {
   S.dc.move = pc.createDataChannel('move', { ordered: false, maxRetransmits: 0 });
   S.dc.chat = pc.createDataChannel('chat');
   S.dc.file = pc.createDataChannel('file');
+  if (S.mode === 'control') setupClipboard(pc.createDataChannel('desk-clipboard-v1'));
   bindChat(S.dc.chat); bindFile(S.dc.file);
   const vidTr = pc.addTransceiver('video', { direction: 'recvonly' });
   // Prefer H.264 for the screen stream: on Windows it can be hardware encoded,
@@ -342,6 +358,7 @@ async function startHost() {
         dc.onmessage = ev => { if (S.mode === 'control') { try { window.native.input(JSON.parse(ev.data)); } catch {} } };
       if (dc.label === 'chat') bindChat(dc);
       if (dc.label === 'file') bindFile(dc);
+      if (dc.label === 'desk-clipboard-v1' && S.mode === 'control') setupClipboard(dc);
     };
     const video = { frameRate: 30, width: { max: 1920 }, height: { max: 1080 } };
     let stream;
@@ -464,7 +481,73 @@ function openSession() {
   $('#panel').classList.add('closed'); $('#badge').classList.add('hidden');
   updateAudioUI(); prevStat = null; pokeBar();
 }
+/* Clipboard values are held only in memory and applied by a local button press. */
+let clipboardLink = null;
+let incomingClipboard = null;
+function paintClipboard() {
+  const ready = !!clipboardLink && clipboardLink.ready();
+  $('#clipOpen').hidden = !ready;
+  $('#clipOpen').classList.toggle('hidden', !ready);
+  $('#clipSend').disabled = !ready;
+  $('#clipCopy').disabled = !ready || incomingClipboard === null;
+}
+function setupClipboard(channel) {
+  const pc = S.pc;
+  if (clipboardLink && S.dc.clipboard === channel) return;
+  if (S.dc.clipboard) { try { S.dc.clipboard.close(); } catch {} }
+  incomingClipboard = null;
+  S.dc.clipboard = channel;
+  clipboardLink = bindDeskClipboard({
+    channel,
+    isAllowed: () => S.pc === pc && S.dc.clipboard === channel && !!S.role && S.mode === 'control',
+    refresh: paintClipboard,
+    receive: text => {
+      incomingClipboard = text;
+      $('#clipStatus').textContent = "وصل نص من الطرف الآخر. انسخه لاستخدامه على هذا الجهاز.";
+      $('#clipOpen').classList.add('primary');
+      paintClipboard();
+    }
+  });
+  paintClipboard();
+}
+function clearClipboard() {
+  clipboardLink = null;
+  incomingClipboard = null;
+  $('#clipOpen').classList.remove('primary');
+  $('#clipStatus').textContent = "مشاركة النص عند الطلب فقط.";
+  if ($('#clipDialog').open) $('#clipDialog').close();
+  paintClipboard();
+}
+$('#clipOpen').onclick = () => { if (!$('#clipDialog').open) $('#clipDialog').showModal(); };
+$('#clipSend').onclick = async () => {
+  const link = clipboardLink;
+  if (!link || !link.ready()) return;
+  let text;
+  try { text = await window.native.readClipboard(); } catch {}
+  if (clipboardLink !== link || !link.ready()) return;
+  if (!text) return toast("انسخ نصاً أولاً، ثم جرّب مرة أخرى.", 'err');
+  if (!link.withinLimit(text)) return toast("حجم النص يتجاوز 8 كيلوبايت.", 'err');
+  if (!link.sendText(text)) return toast("تعذّر إرسال النص. جرّب مرة أخرى.", 'err');
+  toast("تم إرسال النص");
+};
+$('#clipCopy').onclick = async () => {
+  const link = clipboardLink, text = incomingClipboard;
+  if (!link || !link.ready() || text === null) return;
+  let ok = false;
+  try { ok = await window.native.writeClipboard(text); } catch {}
+  if (clipboardLink !== link) return;
+  if (!ok) return toast("تعذّر نسخ النص", 'err');
+  if (incomingClipboard === text) {
+    incomingClipboard = null;
+    $('#clipOpen').classList.remove('primary');
+    $('#clipStatus').textContent = "مشاركة النص عند الطلب فقط.";
+    paintClipboard();
+  }
+  toast("تم النسخ إلى الحافظة");
+};
+
 function endSession(notify) {
+  clearClipboard();
   if (notify && S.peerId) send({ type: 'end', to: S.peerId });
   const wasActive = !!S.role;
   window.native.inputReset(); window.native.keepAwake(false);
@@ -635,6 +718,8 @@ function bindFile(dc) {
 // ---------- boot: no login, the device ID is created once and never changes ----------
 (async () => {
   S.dev = await window.native.getStore();
+  const abv = new URLSearchParams(location.search).get('v');
+  if (abv) $('#abVer').textContent = abv;
   applyTheme(S.dev.theme || 'light');
   $('#myId').textContent = fmtId(S.dev.id);
   $('#devName').textContent = S.dev.name;

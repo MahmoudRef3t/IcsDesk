@@ -160,6 +160,56 @@ const SNIPPETS = {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     return el.value;`,
 
+  'clip-open': `
+    document.querySelector('#clipOpen').click();
+    return { open: document.querySelector('#clipDialog').open };`,
+
+  'clip-send': `
+    document.querySelector('#clipSend').click();
+    return true;`,
+
+  'clip-state': `
+    const o = document.querySelector('#clipOpen');
+    return {
+      shown: !o.hidden,
+      primary: o.classList.contains('primary'),
+      dialogOpen: document.querySelector('#clipDialog').open,
+      status: document.querySelector('#clipStatus').textContent.trim(),
+      sendDisabled: document.querySelector('#clipSend').disabled,
+      copyDisabled: document.querySelector('#clipCopy').disabled,
+      toast: document.querySelector('#toast').textContent.trim()
+    };`,
+
+  'clip-copy': `
+    document.querySelector('#clipCopy').click();
+    return true;`,
+
+  'settings-server': `
+    return {
+      srv: document.querySelector('#sSrv').value,
+      localShown: !document.querySelector('#sLocalRow').classList.contains('hidden'),
+      localChecked: document.querySelector('#sLocal').checked,
+      dialogOpen: document.querySelector('#setDlg').open,
+      toast: document.querySelector('#toast').textContent.trim(),
+      toastHidden: document.querySelector('#toast').classList.contains('hidden')
+    };`,
+
+  'set-server': `
+    const el = document.querySelector('#sSrv');
+    el.value = ARG;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return el.value;`,
+
+  'save-settings': `
+    document.querySelector('#setForm button[value=ok]').click();
+    return document.querySelector('#setDlg').open;`,
+
+  'tick-local': `
+    const c = document.querySelector('#sLocal');
+    c.checked = true;
+    c.dispatchEvent(new Event('change', { bubbles: true }));
+    return c.checked;`,
+
   'click-sel': `
     const el = document.querySelector(ARG);
     if (!el) return 'missing:' + ARG;

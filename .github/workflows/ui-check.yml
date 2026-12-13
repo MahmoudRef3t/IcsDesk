@@ -11,6 +11,12 @@ permissions:
   contents: read
 
 jobs:
+  # The server-address checks live in their own file; this job calls them so a
+  # branch can run them without the file first having to exist on main.
+  address:
+    uses: ./.github/workflows/server-address-check.yml
+  clipboard:
+    uses: ./.github/workflows/clipboard-check.yml
   check:
     runs-on: windows-latest
     timeout-minutes: 20

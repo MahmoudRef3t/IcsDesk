@@ -129,6 +129,7 @@
       <button id="btnPanel" class="icon-btn" title="الدردشة والملفات" aria-label="الدردشة والملفات"><svg class="ic"><use href="#i-chat"/></svg><i id="badge" class="badge hidden"></i></button>
       <button id="btnFs" class="icon-btn" title="ملء الشاشة" aria-label="ملء الشاشة"><svg class="ic"><use href="#i-expand"/></svg></button>
     </div>
+    <button id="clipOpen" class="ghost hidden" type="button" hidden>الحافظة</button>
     <span class="sep"></span>
     <button id="endBtn" class="icon-btn danger" title="إنهاء الجلسة" aria-label="إنهاء الجلسة"><svg class="ic"><use href="#i-power"/></svg></button>
   </div>
@@ -146,6 +147,18 @@
   </aside>
 </main>
 
+<dialog id="clipDialog">
+  <form method="dialog">
+    <h2>الحافظة</h2>
+    <p class="hint" id="clipStatus" role="status">مشاركة النص عند الطلب فقط.</p>
+    <div class="row">
+      <button id="clipSend" class="primary" type="button">إرسال نص الحافظة</button>
+      <button id="clipCopy" class="ghost" type="button" disabled>نسخ النص المستلم</button>
+    </div>
+    <div class="row end"><button class="ghost">إغلاق</button></div>
+  </form>
+</dialog>
+
 <dialog id="addDlg">
   <form method="dialog" id="addForm">
     <h2>إضافة جهاز</h2>
@@ -162,6 +175,7 @@
     <label>اسم الجهاز (يظهر للطرف الآخر)<input id="sName" maxlength="30"></label>
     <label>عنوان الخادم<input id="sSrv" dir="ltr" placeholder="https://icsdesk-signal.onrender.com"></label>
     <p class="hint">متظبّط على سيرفر جاهز، سيبه زي ما هو إلا لو عندك سيرفر خاص.</p>
+    <label class="hidden" id="sLocalRow"><input type="checkbox" id="sLocal"> بشغّل سيرفر محلي على الجهاز ده</label>
     <label>خوادم TURN بصيغة JSON (اختياري)<textarea id="sIce" dir="ltr" rows="2" placeholder='[{"urls":"turn:host:3478","username":"u","credential":"p"}]'></textarea></label>
     <label>المظهر</label>
     <div class="seg" id="themeSeg"><button type="button" data-t="light">فاتح</button><button type="button" data-t="dark">غامق</button></div>
@@ -170,6 +184,7 @@
 </dialog>
 
 <div id="toast" class="toast hidden" role="status"></div>
+<script src="clipboard.js"></script>
 <script src="renderer.js"></script>
 </body>
 </html>

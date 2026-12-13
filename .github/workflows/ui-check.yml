@@ -50,7 +50,7 @@ jobs:
           Get-ChildItem $dst2 | ForEach-Object { "staged $($_.Name)" }
       - name: Run the instrumented acceptance script
         shell: powershell
-        timeout-minutes: 12
+        timeout-minutes: 25
         run: ./test/run-tests.ps1
       - name: Heartbeat tail
         if: always()

@@ -79,9 +79,11 @@ function Shot([int]$port, [string]$name) {
   $se = Join-Path $logs ('shot_' + $name + '.err')
   try {
     $proc = Start-Process -FilePath $node -ArgumentList @($cdpJs, 'shot', "$port", "$p") -PassThru -NoNewWindow -RedirectStandardOutput $so -RedirectStandardError $se
-    if (-not $proc.WaitForExit(20000)) {
+    # A screenshot is evidence, never a check: a window that is covered can take
+    # the compositor a long time, so it gets five seconds and no more.
+    if (-not $proc.WaitForExit(5000)) {
       try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
-      Log "shot $name TIMED OUT after 20s"
+      Log "shot $name skipped (took longer than 5s)"
       return
     }
     Log ("shot $name -> exit " + $proc.ExitCode + " file=" + (Test-Path $p))
@@ -331,7 +333,7 @@ try {
   Log 'waiting for the in-app approval panel on the host...'
   $p3['permissionDialogAppeared'] = $false
   $gotRequest = $false
-  $deadline = (Get-Date).AddSeconds(45)
+  $deadline = (Get-Date).AddSeconds(30)
   while ((Get-Date) -lt $deadline -and -not $gotRequest) {
     $st = Eval $hostPort 'state' $null
     if ($st.value -and $st.value.peerId) { $gotRequest = $true; $p3['hostSawRequest'] = $st.value.peerId }
@@ -353,7 +355,7 @@ try {
   # wait for the session to go live on the controller
   Log 'waiting for the session to go live on the controller...'
   $live = $null
-  $deadline = (Get-Date).AddSeconds(60)
+  $deadline = (Get-Date).AddSeconds(45)
   while ((Get-Date) -lt $deadline) {
     $s = Eval $ctlPort 'stats' $null
     if ($s.ok -and $s.value -and $s.value.connectionState -eq 'connected') { $live = $s.value; break }
@@ -373,7 +375,7 @@ try {
     Log "animation started pid=$($anim.Id)"
   } catch { $p3['animationError'] = "$_"; Log "animation failed: $_" }
   $framesSeen = 0
-  $framesDeadline = (Get-Date).AddSeconds(45)
+  $framesDeadline = (Get-Date).AddSeconds(25)
   while ((Get-Date) -lt $framesDeadline) {
     $fs = Eval $ctlPort 'stats' $null
     if ($fs.value -and $fs.value.inbound -and [int]$fs.value.inbound.framesDecoded -gt 0) { $framesSeen = [int]$fs.value.inbound.framesDecoded; break }

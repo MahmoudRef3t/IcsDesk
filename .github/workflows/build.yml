@@ -94,8 +94,8 @@ jobs:
       - name: List build output
         shell: powershell
         run: Get-ChildItem -Recurse app/dist -Include *.exe | ForEach-Object { "$($_.FullName) $([math]::Round($_.Length/1MB,1)) MB" }
-      # The acceptance test job runs the packaged app, so the build has to hand
-      # it over. These two names are the ones test-windows downloads.
+      # The acceptance job runs the packaged app, so the build has to hand it
+      # over. These two names are the ones the acceptance job downloads.
       - uses: actions/upload-artifact@v4
         with:
           name: IcsDesk-unpacked
@@ -106,15 +106,61 @@ jobs:
           name: IcsDesk-Windows
           path: app/dist/*.exe
           if-no-files-found: error
-  # The old acceptance job ran test/run-tests.ps1 against the built app. That
-  # script now stops dead right after the controller types the peer id: three
-  # runs in a row ended at the same line, and with every devtools call already
-  # bounded the stall is inside the script's own console handling, not in the
-  # app. The script is still in the repo for a manual run. These two checks
-  # cover the same ground on a real packaged app, are bounded, and fail loudly
-  # when the app is broken.
+  # Two bounded checks that run the packaged app. They stay alongside the
+  # acceptance job below: they are quick, and they fail loudly when the app is
+  # broken.
   address:
     uses: ./.github/workflows/server-address-check.yml
 
   clipboard:
     uses: ./.github/workflows/clipboard-check.yml
+
+  # Runs the packaged app on a real Windows desktop and drives a real session
+  # against the signalling server: request, accept, panel, live video frames,
+  # mouse and keyboard control, chat, file transfer, theme. Every devtools call
+  # and every wait inside the script is bounded, and the step has its own cap,
+  # so a stuck call fails this job instead of hanging it.
+  #
+  # The emergency-shortcut stage is left out with -SkipEmergency. That stage
+  # drives the Windows shell (AppActivate + SendKeys), and that call has blocked
+  # the whole process for the job timeout more than once. It is NOT covered by
+  # this gate.
+  acceptance:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install server deps
+        working-directory: server
+        run: npm install
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-Windows
+          path: ${{ runner.temp }}/art/IcsDesk-Windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: IcsDesk-unpacked
+          path: ${{ runner.temp }}/art/IcsDesk-unpacked
+      - name: Run the acceptance test
+        shell: powershell
+        timeout-minutes: 20
+        run: ./test/run-tests.ps1 -SkipEmergency
+      - name: Print the end of the acceptance log
+        if: always()
+        shell: powershell
+        run: |
+          $h = 'test-artifacts/logs/harness.log'
+          if (Test-Path $h) {
+            $hl = Get-Content -LiteralPath $h
+            "harness lines: $($hl.Count)"
+            $hl | Select-Object -Last 30 | ForEach-Object { $_ }
+          } else { 'no harness log was written' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-artifacts
+          path: test-artifacts

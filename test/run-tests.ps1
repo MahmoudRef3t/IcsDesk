@@ -569,42 +569,70 @@ foreach ($base in $bases) {
 Get-ChildItem -Path $logs -ErrorAction SilentlyContinue | ForEach-Object { Log ("log file: " + $_.Name + " " + $_.Length + " bytes") }
 
 $report['finished'] = (Get-Date).ToString('o')
-$report | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath (Join-Path $art 'report.json') -Encoding UTF8
+
+# ---------------------------------------------------------------- 4. report files
+# Run #12 passed every acceptance check and then stopped dead right here: the
+# step sat for ten minutes after the log listing and was killed by its cap, so
+# the run failed on the write of its own report. The JSON is now built in a job
+# with a bound, so a slow or stuck serialiser costs 90 seconds and a line in the
+# log, not the run.
+Log '=== stage 4b: write the report files ==='
+$global:deskStep = 'report.json'
+$jsonPath = Join-Path $art 'report.json'
+try {
+  $job = Start-Job -ScriptBlock {
+    param($p, $o)
+    $o | ConvertTo-Json -Depth 8 -Compress | Set-Content -LiteralPath $p -Encoding UTF8
+  } -ArgumentList $jsonPath, $report
+  if (Wait-Job $job -Timeout 90) {
+    Receive-Job $job -ErrorAction SilentlyContinue | Out-Null
+    if (Test-Path $jsonPath) { Log ('report.json written: ' + (Get-Item $jsonPath).Length + ' bytes') }
+    else { Log 'report.json job finished but wrote no file' }
+  } else {
+    Stop-Job $job -ErrorAction SilentlyContinue
+    Log 'report.json did not finish within 90s and was dropped'
+  }
+  Remove-Job $job -Force -ErrorAction SilentlyContinue
+} catch { Log ('report.json write failed: ' + $_) }
 
 # markdown summary
-$md = @()
-$md += '# Ics Desk - Windows run report'
-$md += ''
-$md += 'Run at ' + (Get-Date).ToString('o') + ' on ' + $env0.computer + ' (' + $env0.os + ')'
-$md += ''
-$md += '## Environment'
-$md += '```'
-$md += ($env0 | ConvertTo-Json -Compress)
-$md += '```'
-$md += ''
-$md += '## Build'
-$md += '```'
-$md += ($report['build'] | ConvertTo-Json -Compress)
-$md += '```'
-$md += ''
-$md += '## Point 1: launch + device ID'
-$md += '```'
-$md += ($report['point1_launch_and_id'] | ConvertTo-Json -Depth 6 -Compress)
-$md += '```'
-$md += ''
-$md += '## Point 2/3/4: server, session, streaming, input'
-$md += '```'
-$md += ($report['point3_session'] | ConvertTo-Json -Depth 8 -Compress)
-$md += '```'
-$md += ''
-$md += '## Screenshots'
-$md += '```'
-$md += ((Get-ChildItem $shots -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Length }) -join "`n")
-$md += '```'
-Set-Content -LiteralPath (Join-Path $art 'report.md') -Value ($md -join "`n") -Encoding UTF8
-Log 'report written'
+$global:deskStep = 'report.md'
+try {
+  $md = @()
+  $md += '# Ics Desk - Windows run report'
+  $md += ''
+  $md += 'Run at ' + (Get-Date).ToString('o') + ' on ' + $env0.computer + ' (' + $env0.os + ')'
+  $md += ''
+  $md += '## Environment'
+  $md += '```'
+  $md += ($env0 | ConvertTo-Json -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Build'
+  $md += '```'
+  $md += ($report['build'] | ConvertTo-Json -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Point 1: launch + device ID'
+  $md += '```'
+  $md += ($report['point1_launch_and_id'] | ConvertTo-Json -Depth 6 -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Point 2/3/4: server, session, streaming, input'
+  $md += '```'
+  $md += ($report['point3_session'] | ConvertTo-Json -Depth 8 -Compress)
+  $md += '```'
+  $md += ''
+  $md += '## Screenshots'
+  $md += '```'
+  $md += ((Get-ChildItem $shots -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + ' ' + $_.Length }) -join "`n")
+  $md += '```'
+  Set-Content -LiteralPath (Join-Path $art 'report.md') -Value ($md -join "`n") -Encoding UTF8
+  Log 'report.md written'
+} catch { Log ('report.md write failed: ' + $_) }
 
 # print the small text evidence into the job log
+$global:deskStep = 'evidence print'
 foreach ($f in @('report.md','logs/server-data.json','logs/store_1.json','logs/controller.err.log','logs/host.err.log','logs/packaged.err.log','logs/packaged-restart.err.log','logs/server.out.log')) {
   $fp = Join-Path $art $f
   if (Test-Path $fp) {
@@ -613,6 +641,8 @@ foreach ($f in @('report.md','logs/server-data.json','logs/store_1.json','logs/c
     Log ("===== END " + $f)
   }
 }
+
+$global:deskStep = 'teardown'
 try { $hbTimer.Stop(); Unregister-Event -SourceIdentifier deskHb -ErrorAction SilentlyContinue } catch {}
 if (Test-Path $global:deskHeartbeat) {
   $hbLines = Get-Content -LiteralPath $global:deskHeartbeat

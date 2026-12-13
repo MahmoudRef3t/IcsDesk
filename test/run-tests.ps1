@@ -22,8 +22,22 @@ function Log([string]$m) {
   Write-Host $s
   Add-Content -LiteralPath $harnessLog -Value $s
 }
+# ---- heartbeat -------------------------------------------------------------
+# A second thread writes the statement we are on every three seconds. When the
+# run dies silently, the last heartbeat names where it stopped, not just the
+# last thing that happened to be printed.
+$global:deskStep = 'boot'
+$global:deskHeartbeat = Join-Path $logs 'heartbeat.log'
+$hbTimer = New-Object System.Timers.Timer 3000
+$hbTimer.AutoReset = $true
+Register-ObjectEvent -InputObject $hbTimer -EventName Elapsed -SourceIdentifier deskHb -Action {
+  try { Add-Content -LiteralPath $global:deskHeartbeat -Value ("[hb " + (Get-Date -Format 'HH:mm:ss') + "] " + $global:deskStep) } catch {}
+} | Out-Null
+$hbTimer.Start()
+
 function Clip([string]$s, [int]$n) { if ($null -eq $s) { return '' }; if ($s.Length -le $n) { return $s }; return $s.Substring(0, $n) }
 function Node([string[]]$a, [int]$TimeoutSec = 30) {
+  $global:deskStep = 'node: ' + ($a -join ' ')
   # Every devtools call is bounded. One that stops answering used to hang the
   # whole acceptance run until the job timeout, which is exactly how run #80
   # died; now it is logged as a timeout and the run carries on to its verdict.
@@ -57,6 +71,7 @@ function Eval([int]$port, [string]$snip, $arg) {
   try { return ($raw | ConvertFrom-Json) } catch { return [pscustomobject]@{ ok = $false; error = $raw } }
 }
 function Shot([int]$port, [string]$name) {
+  $global:deskStep = 'shot: ' + $name
   $p = Join-Path $shots ($name + '.png')
   # A single stuck screenshot must not hang the whole check: give it 20s, then
   # kill it, log it, and carry on. An earlier run sat here until the job timeout.
@@ -351,6 +366,7 @@ try {
   # and wait for real frames, then take it down again before the rest of the run.
   $animOk = $false
   try {
+    $global:deskStep = 'start animation'
     $anim = Start-Process -FilePath 'powershell' -ArgumentList @('-NoProfile', '-File', (Join-Path $root 'test\animate.ps1'), '-Seconds', '30') -PassThru
     $animOk = $true
     $p3['animationPid'] = $anim.Id
@@ -405,6 +421,7 @@ try {
   try {
     Eval $hostPort 'keys-install' $null | Out-Null
     $wshell = New-Object -ComObject WScript.Shell
+    $global:deskStep = 'AppActivate host'
     $wshell.AppActivate($procs['host'].Id) | Out-Null
     Start-Sleep -Milliseconds 800
     Eval $ctlPort 'focus-video' $null | Out-Null
@@ -454,8 +471,10 @@ try {
   try {
     Log 'sending Ctrl+Shift+Q to the desktop'
     $wshell = New-Object -ComObject WScript.Shell
+    $global:deskStep = 'AppActivate host'
     $wshell.AppActivate($procs['host'].Id) | Out-Null
     Start-Sleep -Milliseconds 600
+    $global:deskStep = 'SendKeys Ctrl+Shift+Q'
     [System.Windows.Forms.SendKeys]::SendWait('^+q')
     Start-Sleep -Seconds 4
     $p3['emergency']['controller'] = (Eval $ctlPort 'state' $null).value
@@ -582,5 +601,11 @@ foreach ($f in @('report.md','logs/server-data.json','logs/store_1.json','logs/c
     Get-Content -LiteralPath $fp -TotalCount 120 | ForEach-Object { Write-Host $_ }
     Log ("===== END " + $f)
   }
+}
+try { $hbTimer.Stop(); Unregister-Event -SourceIdentifier deskHb -ErrorAction SilentlyContinue } catch {}
+if (Test-Path $global:deskHeartbeat) {
+  $hbLines = Get-Content -LiteralPath $global:deskHeartbeat
+  "heartbeat lines: $($hbLines.Count)"
+  $hbLines | Select-Object -Last 20 | ForEach-Object { Write-Host $_ }
 }
 Log 'done'

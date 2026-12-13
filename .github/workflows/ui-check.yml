@@ -11,15 +11,11 @@ permissions:
   contents: read
 
 jobs:
-  # The server-address checks live in their own file; this job calls them so a
-  # branch can run them without the file first having to exist on main.
-  address:
-    uses: ./.github/workflows/server-address-check.yml
-  clipboard:
-    uses: ./.github/workflows/clipboard-check.yml
-  check:
+  # Diagnostic only: runs the instrumented acceptance script and prints the
+  # heartbeat, so a silent stall names the statement it stopped on.
+  acceptance-diag:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,42 +25,46 @@ jobs:
         shell: powershell
         run: |
           New-Item -ItemType Directory -Force -Path app/build | Out-Null
-          if (Test-Path app/build/icon.b64) {
-            $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
-            [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
-          }
+          $png = (Get-Content -Raw app/build/icon.b64) -replace '\s',''
+          [IO.File]::WriteAllBytes("$PWD/app/build/icon.png", [Convert]::FromBase64String($png))
       - name: Install app deps
         working-directory: app
         run: npm install
-      - name: Pack the app
+      - name: Build the app the way the old job did
         working-directory: app
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win --dir
-      - name: Install server deps (for the CDP client)
+        run: npm run dist
+      - name: Install server deps
         working-directory: server
         run: npm install
-      - name: Open settings and photograph it
+      - name: Stage the artifacts where the script looks for them
         shell: powershell
         run: |
-          $ErrorActionPreference = 'Continue'
-          $exe = (Get-ChildItem app/dist/win-unpacked -Filter 'Ics Desk.exe' | Select-Object -First 1).FullName
-          "exe: $exe"
-          $port = 9333
-          $p = Start-Process -FilePath $exe -ArgumentList @("--remote-debugging-port=$port") -PassThru
-          $up = $false
-          for ($i = 0; $i -lt 40; $i++) {
-            Start-Sleep -Seconds 2
-            try { Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/version" -TimeoutSec 3 | Out-Null; $up = $true; break } catch {}
-          }
-          "devtools up: $up"
-          if (-not $up) { throw 'app never exposed the devtools endpoint' }
-          Start-Sleep -Seconds 4
-          $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
-          & $node test/measure.js $port click '#btnSet' | Select-Object -Last 2
-          Start-Sleep -Seconds 2
-          $out = & $node test/measure.js $port shot "$PWD\settings.png" 2>&1
-          $out | Where-Object { "$_" -match '^SHOTCHUNK:' } | ForEach-Object { "$_" }
-          $out | Where-Object { "$_" -notmatch '^SHOTCHUNK:' } | ForEach-Object { "note: $_" }
-          if (Test-Path "$PWD\settings.png") { "saved " + (Get-Item "$PWD\settings.png").Length + ' bytes' }
-          Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+          $dst = Join-Path $env:RUNNER_TEMP 'art/IcsDesk-unpacked'
+          New-Item -ItemType Directory -Force -Path $dst | Out-Null
+          Copy-Item -Recurse -Force app/dist/win-unpacked/* $dst
+          $dst2 = Join-Path $env:RUNNER_TEMP 'art/IcsDesk-Windows'
+          New-Item -ItemType Directory -Force -Path $dst2 | Out-Null
+          Copy-Item -Force app/dist/*.exe $dst2
+          Get-ChildItem $dst2 | ForEach-Object { "staged $($_.Name)" }
+      - name: Run the instrumented acceptance script
+        shell: powershell
+        timeout-minutes: 12
+        run: ./test/run-tests.ps1
+      - name: Heartbeat tail
+        if: always()
+        shell: powershell
+        run: |
+          $f = 'test-artifacts/logs/heartbeat.log'
+          if (Test-Path $f) {
+            $l = Get-Content -LiteralPath $f
+            "heartbeat lines: $($l.Count)"
+            $l | Select-Object -Last 40 | ForEach-Object { $_ }
+          } else { 'no heartbeat file was written' }
+          $h = 'test-artifacts/logs/harness.log'
+          if (Test-Path $h) {
+            $hl = Get-Content -LiteralPath $h
+            "harness lines: $($hl.Count)"
+            $hl | Select-Object -Last 25 | ForEach-Object { $_ }
+          } else { 'no harness log was written' }

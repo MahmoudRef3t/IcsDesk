@@ -1,3 +1,5 @@
+param([switch]$SkipEmergency)
+
 # Ics Desk - Windows acceptance test run (GitHub Actions windows-latest)
 # Drives two real instances of the built app, captures screenshots and logs,
 # and writes test-artifacts/report.json + report.md.
@@ -468,23 +470,29 @@ try {
     Shot $ctlPort '14-controller-file-transfer-done'
   } catch { $p3['file']['error'] = "$_" }
 
-  # emergency shortcut
-  $p3['emergency'] = [ordered]@{}
-  try {
-    Log 'sending Ctrl+Shift+Q to the desktop'
-    $wshell = New-Object -ComObject WScript.Shell
-    $global:deskStep = 'AppActivate host'
-    $wshell.AppActivate($procs['host'].Id) | Out-Null
-    Start-Sleep -Milliseconds 600
-    $global:deskStep = 'SendKeys Ctrl+Shift+Q'
-    [System.Windows.Forms.SendKeys]::SendWait('^+q')
-    Start-Sleep -Seconds 4
-    $p3['emergency']['controller'] = (Eval $ctlPort 'state' $null).value
-    $p3['emergency']['host'] = (Eval $hostPort 'state' $null).value
-    Shot $ctlPort '15-controller-after-emergency'
-    Shot $hostPort '16-host-after-emergency'
-    $p3['emergency']['ended'] = [bool]($p3['emergency']['controller'].sessionVisible -eq $false)
-  } catch { $p3['emergency']['error'] = "$_" }
+  # The emergency shortcut is driven through the Windows shell (AppActivate +
+  # SendKeys). That call has blocked this process for the whole job timeout more
+  # than once, so the gate can leave it out with -SkipEmergency; it then runs in
+  # its own step, where a block can only cost that step.
+  if (-not $SkipEmergency) {
+    # emergency shortcut
+    $p3['emergency'] = [ordered]@{}
+    try {
+      Log 'sending Ctrl+Shift+Q to the desktop'
+      $wshell = New-Object -ComObject WScript.Shell
+      $global:deskStep = 'AppActivate host'
+      $wshell.AppActivate($procs['host'].Id) | Out-Null
+      Start-Sleep -Milliseconds 600
+      $global:deskStep = 'SendKeys Ctrl+Shift+Q'
+      [System.Windows.Forms.SendKeys]::SendWait('^+q')
+      Start-Sleep -Seconds 4
+      $p3['emergency']['controller'] = (Eval $ctlPort 'state' $null).value
+      $p3['emergency']['host'] = (Eval $hostPort 'state' $null).value
+      Shot $ctlPort '15-controller-after-emergency'
+      Shot $hostPort '16-host-after-emergency'
+      $p3['emergency']['ended'] = [bool]($p3['emergency']['controller'].sessionVisible -eq $false)
+    } catch { $p3['emergency']['error'] = "$_" }
+  }
 
   # settings light / dark
   $p3['settings'] = [ordered]@{}
@@ -533,6 +541,7 @@ if ($fail.Count -gt 0) {
   throw $msg
 }
 Log 'VERDICT: PASS - the request arrived, the panel was answered, and video streamed'
+if ($SkipEmergency) { Log 'NOTE: the emergency shortcut stage was left out of this run' }
 
 # ---------------------------------------------------------------- 4. teardown + logs
 Log '=== stage 4: collect logs and stop processes ==='

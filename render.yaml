@@ -12,3 +12,11 @@ services:
     startCommand: npm start
     healthCheckPath: /health
     autoDeployTrigger: commit
+
+# The device registry is written to a file (server/data.json by default). On the
+# free plan the filesystem is ephemeral: it survives a process crash, but a
+# deploy - and, measured 18 Dec 2026, a sleep/wake - starts a fresh container and
+# the registry is gone. To keep it across those, either attach a disk (paid plan)
+# and set DATA_DIR to its mount path, or point DB_FILE at storage outside the
+# container. The server logs "registry: N device(s) loaded from <path>" at boot,
+# so the deploy log says which of the two is happening.

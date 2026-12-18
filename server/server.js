@@ -11,24 +11,54 @@ const path = require('path');
 const crypto = require('crypto');
 
 const PORT = process.env.PORT || 8080;
-const DB_FILE = path.join(__dirname, 'data.json');
+/* The registry of device IDs lives in a file, so a restart does not turn every
+   returning device into a brand new one (which the new-device limiter can then
+   refuse, and which the user feels as "my devices cannot connect"). The path is
+   configurable so a host that mounts a disk can point it there: DATA_DIR is the
+   directory, DB_FILE the whole path, and the default keeps the old behaviour of
+   a file next to the server. */
+const DATA_DIR = process.env.DATA_DIR || __dirname;
+const DB_FILE = process.env.DB_FILE || path.join(DATA_DIR, 'data.json');
 const YEAR = 365 * 24 * 3600 * 1000;
 
 let db = { devices: {} };
-try { db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8')); } catch {}
+try {
+  db = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+} catch (e) {
+  if (e.code !== 'ENOENT') {
+    /* An unreadable registry is kept, not overwritten: it may be recoverable by
+       hand, and silently starting empty is how a real file gets lost. */
+    const bad = DB_FILE + '.corrupt-' + Date.now();
+    try { fs.renameSync(DB_FILE, bad); console.error('registry: unreadable, kept as ' + bad); } catch {}
+  }
+}
 db.devices = db.devices || {};
 for (const [id, d] of Object.entries(db.devices)) if (Date.now() - (d.seen || d.created || 0) > YEAR) delete db.devices[id];
+const loadedDevices = Object.keys(db.devices).length;
 
-// debounced + atomic save
+// Atomic save: write a temp file, fsync it, rename over the real one.
 let saveTimer;
 function flush() {
-  const tmp = DB_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db));
-  fs.renameSync(tmp, DB_FILE);
+  try {
+    fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
+    const tmp = DB_FILE + '.tmp';
+    const fd = fs.openSync(tmp, 'w');
+    fs.writeSync(fd, JSON.stringify(db));
+    try { fs.fsyncSync(fd); } catch {}
+    fs.closeSync(fd);
+    fs.renameSync(tmp, DB_FILE);
+  } catch (e) { console.error('registry save failed: ' + e.message); }
 }
 const save = () => { clearTimeout(saveTimer); saveTimer = setTimeout(flush, 300); };
+const saveNow = () => { clearTimeout(saveTimer); flush(); };
 flush();
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { flush(); process.exit(0); });
+/* A process killed outright never runs the shutdown handler, so the registry is
+   also written on a timer. Three hundred milliseconds of "seen" timestamps is
+   nothing; a new device is written immediately. */
+setInterval(flush, 30000);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { saveNow(); process.exit(0); });
+process.on('exit', () => { try { saveNow(); } catch (e) {} });
+console.log('registry: ' + loadedDevices + ' device(s) loaded from ' + DB_FILE);
 process.on('uncaughtException', e => console.error('uncaught:', e));
 process.on('unhandledRejection', e => console.error('unhandled:', e));
 
@@ -137,12 +167,13 @@ wss.on('connection', (ws, req) => {
       if (!rec) {
         if (hit('new:ip:' + ip, NEW_PER_IP, 3600000)) return refuse(ws, 'طلبات كثيرة، انتظر دقيقة');
         db.devices[did] = { h, created: Date.now(), seen: Date.now() };
+        saveNow();   // a new registration goes to disk at once, not in 300ms
       } else {
         const a = Buffer.from(rec.h), b = Buffer.from(h);
         if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) { ws.send('{"type":"hello-fail"}'); return ws.close(4003); }
         rec.seen = Date.now();
+        save();
       }
-      save();
       clearTimeout(helloTimer);
       const old = online.get(did);
       if (old && old.ws !== ws) old.ws.close(4002);
